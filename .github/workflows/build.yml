@@ -1,0 +1,23 @@
+name: Build PSP EBOOT
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PSPDEV via Docker
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src" -w /src pspdev/pspdev:latest /bin/bash -c "make clean && make"
+
+      - name: Upload EBOOT.PBP
+        uses: actions/upload-artifact@v4
+        with:
+          name: PSP-Game-EBOOT
+          path: EBOOT.PBP
