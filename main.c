@@ -57,7 +57,10 @@ static int car_model = 0, paint_idx = 5, spoiler_on = 1, ride_height = 0;
 static int engine_lvl = 1, turbo_lvl = 1, brake_lvl = 1, tire_lvl = 1;
 static const unsigned int paint_colors[8] = {0xFF3A414E,0xFF2230E8,0xFFE89E1E,0xFF32BC68,0xFF00D6FF,0xFFF2F5F8,0xFFD62F2F,0xFF1A1A1A};
 static int audio_vol = 3, cam_sens = 3, traffic_density = 3, road_theme = 2, show_minimap = 1;
-static int smooth_font = 1;  /* 1 = SMOOTH, 0 = BLOCK */
+
+/* ✅ الخط الافتراضي = BLOCK (0) */
+static int smooth_font = 0;
+
 static Car player; static TrafficCar traffic[16];
 static int cam_mode = 0, drift_lock = 0, lights_on = 1, tcs_on = 1;
 static float menu_cam_t = 0.0f, garage_yaw = 0.75f, combo_toast_timer = 0.0f, title_timer = 0.0f;
@@ -151,10 +154,11 @@ static void draw_rect_2d(float x, float y, float w, float h, unsigned int color)
     sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 2, 0, v);
 }
 
+/* ✅ SMOOTH أخف (overlap 0.35 فقط) + BLOCK افتراضي */
 static void draw_text_2d(float x, float y, float scale, unsigned int color, const char *txt) {
     float cx = x; unsigned int shadow = 0xAA06080C;
-    float overlap = smooth_font ? 1.0f : 0.0f;
-    float step    = smooth_font ? 5.2f : 5.7f;
+    float overlap = smooth_font ? 0.35f : 0.0f;
+    float step    = smooth_font ? 5.35f : 5.7f;
     for (int i = 0; txt[i]; i++) {
         for (int r = 0; r < 7; r++) {
             unsigned char bits = glyph_5x7(txt[i], r);
@@ -423,7 +427,7 @@ static unsigned int get_sky_color(int in_tunnel) {
     return 0xFF231812;
 }
 
-/* WORLD RENDER — ABSOLUTELY NO GROUND DISAPPEARANCE */
+/* ✅ WORLD RENDER — إصلاح نهائي: أرضية 20x20 حول اللاعب + far=4000 + near=0.1 */
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 620.0f) > 550.0f);
     int night = (road_theme == 2) || in_tunnel;
@@ -431,13 +435,13 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     sceGuDisable(GU_TEXTURE_2D); sceGuDisable(GU_LIGHTING); sceGuDisable(GU_CULL_FACE);
     sceGuEnable(GU_DEPTH_TEST); sceGuDepthFunc(GU_LEQUAL); sceGuDepthMask(GU_FALSE);
-    sceGuEnable(GU_FOG); sceGuFog(300.0f, 1800.0f, sky_col);
+    sceGuEnable(GU_FOG); sceGuFog(200.0f, 1200.0f, sky_col);
     sceGuClearColor(sky_col); sceGuClearDepth(0xFFFF);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 
     sceGumMatrixMode(GU_PROJECTION); sceGumLoadIdentity();
     float fov = 60.0f + fminf(fabsf(player.speed) * 0.14f, 8.0f);
-    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 1.0f, 9000.0f);
+    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 4000.0f);
     sceGumMatrixMode(GU_VIEW); sceGumLoadIdentity();
 
     float sens_scale = 0.7f + cam_sens * 0.14f, cam_x, cam_y, cam_z, look_x, look_y, look_z;
@@ -456,7 +460,6 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGumMatrixMode(GU_MODEL); sceGumLoadIdentity();
 
     if (mode_bg == 2) {
-        /* Garage: static ground + car centered to the right */
         draw_ground_tile_3d(0, 0, 0, 500.0f, 0xFF282D37);
         draw_car_3d(0, 0, 0, 0.45f, paint_colors[paint_idx], 0, 1, car_model);
         sceGuDisable(GU_FOG); return;
@@ -465,22 +468,23 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
     unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
 
-    /* GROUND: HUGE PLANE CENTERED ON CAMERA (NEVER CLIPS) */
+    /* =====================================================
+       ✅ الحل الجديد: مربعات أرض صغيرة 20x20 حول اللاعب
+       (لا تُقص أبداً لأنها صغيرة + متداخلة + قريبة)
+       ===================================================== */
     {
-        float gx = cam_x, gz = cam_z;
-        float S = 5000.0f;
-        Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
-        v[0] = (Vertex3D){ground_col, gx - S, 0.0f, gz - S};
-        v[1] = (Vertex3D){ground_col, gx + S, 0.0f, gz - S};
-        v[2] = (Vertex3D){ground_col, gx + S, 0.0f, gz + S};
-        v[3] = (Vertex3D){ground_col, gx + S, 0.0f, gz + S};
-        v[4] = (Vertex3D){ground_col, gx - S, 0.0f, gz + S};
-        v[5] = (Vertex3D){ground_col, gx - S, 0.0f, gz - S};
-        sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
+        float px = (mode_bg == 0) ? player.x : 0.0f;
+        float pz = ref_z;
+        const float tile = 20.0f;
+        const int range = 25;   /* 51x51 مربع = 1020 متراً حول اللاعب */
+        for (int gx = -range; gx <= range; gx++) {
+            for (int gz = -range; gz <= range; gz++) {
+                draw_ground_tile_3d(px + gx * tile, 0.0f, pz + gz * tile, tile + 0.5f, ground_col);
+            }
+        }
     }
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        /* City roads */
         draw_box_3d(0,0.04f,0,26,0.08f,560,0xFF2A2D32);
         draw_box_3d(0,0.04f,0,560,0.08f,26,0xFF2A2D32);
         draw_box_3d(0,0.04f,112,560,0.08f,22,0xFF2A2D32);
@@ -498,7 +502,6 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
             draw_box_3d(blocks[b][0],5.5f,blocks[b][1],23.6f,10.8f,23.6f,bcol[b]);
         }
     } else {
-        /* Highway / Race */
         float base_z = floorf(ref_z / 24.0f) * 24.0f;
         for (int seg = -12; seg < 16; seg++) {
             float sz = base_z + seg * 24.0f;
@@ -532,6 +535,14 @@ static void draw_icon_button(float x, float y, const char *label, int active) {
     draw_text_2d(x+6, y+6, 1.1f, active ? 0xFF000000 : 0xFFFFFFFF, label);
 }
 
+/* ✅ أيقونة تعليمات صغيرة */
+static void draw_hint_icon(float x, float y, const char *key, const char *action) {
+    draw_rect_2d(x, y, 18, 14, 0xFF222831);
+    draw_rect_2d(x+1, y+1, 16, 12, 0xFF3A4452);
+    draw_text_2d(x+4, y+3, 0.9f, 0xFF00EEFF, key);
+    draw_text_2d(x+22, y+3, 0.95f, 0xFFFFFFFF, action);
+}
+
 static void render_hud_2d(void) {
     sceGuDisable(GU_DEPTH_TEST); sceGuDepthMask(GU_TRUE);
     draw_rect_2d(8,8,174,22,0xAA10141C); draw_rect_2d(8,8,4,22,0xFF00EEFF);
@@ -551,8 +562,13 @@ static void render_hud_2d(void) {
         draw_rect_2d(436,112,34,96,0xAA0D1118); draw_rect_2d(451,120,4,80,0x77FFFFFF);
         draw_rect_2d(445, 192.0f - player.progress * 70.0f, 16, 6, 0xFF00EEFF);
     }
-    draw_rect_2d(8,240,270,18,0xB80E1117);
-    draw_text_2d(13,245,1.05f,0xFFFFFFFF,"X:ACCEL  []:BRAKE  L:DRF  R:TURBO  START:PAUSE");
+    /* ✅ شريط تعليمات بأيقونات */
+    draw_rect_2d(8,240,300,18,0xB80E1117);
+    draw_hint_icon(12, 242, "X", "ACCEL");
+    draw_hint_icon(72, 242, "[]", "BRAKE");
+    draw_hint_icon(132, 242, "L", "DRF");
+    draw_hint_icon(192, 242, "R", "TURBO");
+    draw_hint_icon(252, 242, "ST", "PAUSE");
     sceGuDepthMask(GU_FALSE); sceGuEnable(GU_DEPTH_TEST);
 }
 
@@ -571,7 +587,6 @@ static void render_title(SceCtrlData *pad) {
 
 static void render_menu(SceCtrlData *pad) {
     render_world_3d(pad,1); sceGuDisable(GU_DEPTH_TEST); sceGuDepthMask(GU_TRUE);
-    /* أصغر: 180x170 */
     draw_rect_2d(10, 30, 180, 160, 0xD810141C);
     draw_rect_2d(10, 30, 3, 160, 0xFF00EEFF);
     draw_text_2d(18, 36, 1.5f, 0xFF00EEFF, "APEX DRIFT");
@@ -594,7 +609,6 @@ static void render_menu(SceCtrlData *pad) {
 
 static void render_garage(SceCtrlData *pad) {
     render_world_3d(pad,2); sceGuDisable(GU_DEPTH_TEST); sceGuDepthMask(GU_TRUE);
-    /* أصغر: 180x220 */
     draw_rect_2d(8, 14, 180, 224, 0xD810141C);
     draw_rect_2d(8, 14, 3, 224, 0xFF00EEFF);
     draw_text_2d(16, 20, 1.45f, 0xFF00EEFF, "GARAGE");
@@ -623,7 +637,6 @@ static void render_garage(SceCtrlData *pad) {
 
 static void render_settings(SceCtrlData *pad) {
     render_world_3d(pad,1); sceGuDisable(GU_DEPTH_TEST); sceGuDepthMask(GU_TRUE);
-    /* أصغر: 240x220 */
     draw_rect_2d(10, 20, 240, 224, 0xD810141C);
     draw_rect_2d(10, 20, 3, 224, 0xFF00EEFF);
     draw_text_2d(18, 26, 1.5f, 0xFF00EEFF, "SETTINGS");
