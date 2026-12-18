@@ -215,7 +215,11 @@ static void draw_text_2d(float x, float y, float scale, unsigned int color, cons
 
 static void draw_box_3d(float cx, float cy, float cz, float sx, float sy, float sz, unsigned int color) {
     float hx = sx * 0.5f, hy = sy * 0.5f, hz = sz * 0.5f;
-    Vertex3D *v = (Vertex3D *)sceGuGetMemory(36 * sizeof(Vertex3D));
+    Vertex3D *v = (Vertex3D *)sceGumDrawArray(
+        GU_TRIANGLES,
+        GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+        36, 0, 0
+    );
 
     float p[8][3] = {
         {cx - hx, cy - hy, cz + hz}, {cx + hx, cy - hy, cz + hz},
@@ -239,7 +243,6 @@ static void draw_box_3d(float cx, float cy, float cz, float sx, float sy, float 
         v[i].y = p[idx[i]][1];
         v[i].z = p[idx[i]][2];
     }
-    sceGuDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 36, 0, v);
 }
 
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player) {
@@ -453,8 +456,11 @@ static void update_car(SceCtrlData *pad, float dt) {
 }
 
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
     sceGuEnable(GU_DEPTH_TEST);
-    sceGuDepthMask(GU_FALSE);
+    sceGuDepthFunc(GU_LEQUAL);
+    sceGuDepthMask(0);
 
     int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 180.0f) > 105.0f);
     unsigned int sky_col = in_tunnel ? 0xFF1A1E24 : (lights_on ? 0xFFCC8833 : 0xFF2B1810);
@@ -471,7 +477,6 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     float cam_x, cam_y, cam_z, look_x, look_y, look_z;
     if (mode_bg == 1) {
-        // قائمة البداية: كاميرا متحركة فوق الطريق
         cam_x = sinf(menu_cam_t * 0.45f) * 4.2f;
         cam_y = 3.6f;
         cam_z = menu_cam_t * 18.0f - 8.5f;
@@ -479,7 +484,6 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         look_y = 1.1f;
         look_z = menu_cam_t * 18.0f + 18.0f;
     } else if (mode_bg == 2) {
-        // الكراج: عرض جانبي قريب للسيارة
         cam_x = sinf(menu_cam_t * 0.8f) * 5.6f;
         cam_y = 2.2f;
         cam_z = cosf(menu_cam_t * 0.8f) * 5.6f;
@@ -569,14 +573,12 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 static void render_hud_2d(void) {
     sceGuDisable(GU_DEPTH_TEST);
 
-    // نقاط وعملات
     draw_rect_2d(10, 10, 188, 30, 0xCC12161E);
     draw_rect_2d(10, 10, 4, 30, 0xFF00EEFF);
     char buf[64];
     snprintf(buf, sizeof(buf), "PTS:%d  COINS:%d", player.score, player.coins);
     draw_text_2d(20, 20, 1.9f, 0xFFFFFFFF, buf);
 
-    // عداد السرعة والغيار والتيربو
     draw_rect_2d(326, 10, 144, 52, 0xCC12161E);
     draw_rect_2d(326, 10, 4, 52, 0xFF00AAFF);
     int kmh = (int)(fabsf(player.speed) * 4.2f);
@@ -588,7 +590,6 @@ static void render_hud_2d(void) {
     draw_rect_2d(336, 49, 126, 6, 0x88222222);
     draw_rect_2d(336, 49, boost_w, 6, 0xFF00EEFF);
 
-    // أيقونات الحالة (التفحيط أصفر عند التفعيل)
     int drifting_active = drift_lock || (fabsf(player.drift_angle) > 0.15f);
     unsigned int drift_col = drifting_active ? 0xFF00EEFF : 0x88666B75;
     draw_rect_2d(12, 212, 34, 20, drift_col);
@@ -606,7 +607,6 @@ static void render_hud_2d(void) {
     draw_rect_2d(132, 212, 34, 20, lgt_col);
     draw_text_2d(137, 218, 1.4f, 0xFFFFFFFF, "LGT");
 
-    // خريطة مصغرة في السباق مع البوتات
     if (mode == MODE_RACE) {
         draw_rect_2d(420, 108, 48, 106, 0xBB0D1118);
         draw_rect_2d(442, 116, 4, 90, 0x77FFFFFF);
@@ -621,7 +621,6 @@ static void render_hud_2d(void) {
         draw_rect_2d(435, py, 14, 7, 0xFF00EEFF);
     }
 
-    // شريط مختصر جداً في الأسفل
     draw_rect_2d(10, 240, 225, 20, 0xAA0E1117);
     draw_text_2d(16, 246, 1.4f, 0xFFD8E2EC, "R+TRI:CAM  U+SQR:DRF  START:MENU");
 
@@ -699,8 +698,11 @@ static void init_gu(void) {
     sceGuDepthRange(0xc350, 0x2710);
     sceGuScissor(0, 0, SCR_WIDTH, SCR_HEIGHT);
     sceGuEnable(GU_SCISSOR_TEST);
-    sceGuDepthFunc(GU_GEQUAL);
+    sceGuDepthFunc(GU_LEQUAL);
     sceGuEnable(GU_DEPTH_TEST);
+    sceGuDepthMask(0);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
     sceGuShadeModel(GU_SMOOTH);
     sceGuFinish();
     sceGuSync(0, 0);
@@ -713,7 +715,7 @@ int main(void) {
     pspAudioInit();
     pspAudioSetChannelCallback(0, audio_callback, NULL);
 
-    player.coins = 250; // رصيد ابتدائي لتجربة التعديلات
+    player.coins = 250;
 
     SceCtrlData pad, prev;
     memset(&prev, 0, sizeof(prev));
