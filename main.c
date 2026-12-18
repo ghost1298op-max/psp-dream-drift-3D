@@ -46,10 +46,9 @@ typedef struct {
 typedef struct {
     float x, y, z;
     float vx, vz;
-    float lat_vel;
     float speed;
     float heading;
-    float drift_angle;
+    float slip_angle;
     float rpm;
     int gear;
     float boost_fuel;
@@ -366,29 +365,6 @@ static void draw_cylinder_z(float cx, float cy, float cz, float radius, float wi
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, tris * 3, 0, v);
 }
 
-static void draw_cone_y(float cx, float base_y, float cz, float radius, float height, int segs, unsigned int color) {
-    int tris = segs * 2;
-    Vertex3D *v = (Vertex3D *)sceGuGetMemory(tris * 3 * sizeof(Vertex3D));
-    int k = 0;
-
-    for (int i = 0; i < segs; i++) {
-        float a0 = (float)i / segs * 2.0f * PI;
-        float a1 = (float)(i + 1) / segs * 2.0f * PI;
-        float x0 = cx + cosf(a0) * radius;
-        float z0 = cz + sinf(a0) * radius;
-        float x1 = cx + cosf(a1) * radius;
-        float z1 = cz + sinf(a1) * radius;
-
-        v[k++] = (Vertex3D){color, cx, base_y + height, cz};
-        v[k++] = (Vertex3D){color, x0, base_y, z0};
-        v[k++] = (Vertex3D){color, x1, base_y, z1};
-        v[k++] = (Vertex3D){color, cx, base_y, cz};
-        v[k++] = (Vertex3D){color, x1, base_y, z1};
-        v[k++] = (Vertex3D){color, x0, base_y, z0};
-    }
-    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, tris * 3, 0, v);
-}
-
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
     float lift = is_player ? (ride_height * 0.08f) : 0.0f;
     float length_s = car_profiles[style % 4].length_s;
@@ -397,7 +373,7 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 pos = {x, y + 0.56f + lift, z};
-    ScePspFVector3 rot = {0.0f, -yaw, 0.0f};
+    ScePspFVector3 rot = {0.0f, yaw, 0.0f};
     sceGumTranslate(&pos);
     sceGumRotateXYZ(&rot);
 
@@ -411,7 +387,6 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     draw_box_3d(0.0f, 0.46f, -0.62f, width_s * 0.76f, 0.20f, 0.50f, 0xFF1A222E);
     draw_box_3d(0.0f, 0.57f, -0.22f, width_s * 0.74f, 0.10f, 0.88f, body_col);
 
-    // خط مقدمة واضح لتحديد الوجه فوراً
     draw_box_3d(0.0f, 0.39f, length_s * 0.22f, 0.26f, 0.04f, length_s * 0.44f, 0xFF12161E);
 
     if (!is_player || spoiler_on) {
@@ -507,8 +482,8 @@ static void update_car(SceCtrlData *pad, float dt) {
     if (steer < -1.0f) steer = -1.0f;
 
     float max_speed = 24.0f + engine_lvl * 2.4f + car_profiles[car_model].top_speed_bonus;
-    float accel_force = 13.5f + engine_lvl * 1.6f + car_model * 0.7f;
-    float brake_force = 24.0f + brake_lvl * 3.5f;
+    float accel_force = 14.5f + engine_lvl * 1.6f + car_model * 0.7f;
+    float brake_force = 25.0f + brake_lvl * 3.5f;
 
     int boosting = 0;
     if (turbo_btn && player.boost_fuel > 2.0f && player.speed > 3.0f) {
@@ -530,34 +505,32 @@ static void update_car(SceCtrlData *pad, float dt) {
     } else if (brake) {
         if (player.speed > 0.6f) player.speed -= brake_force * dt;
         else {
-            player.speed -= 9.0f * dt;
-            if (player.speed < -7.5f) player.speed = -7.5f;
+            player.speed -= 9.5f * dt;
+            if (player.speed < -8.0f) player.speed = -8.0f;
         }
     } else {
-        player.speed *= powf(0.62f, dt);
+        player.speed *= powf(0.55f, dt);
         if (fabsf(player.speed) < 0.1f) player.speed = 0.0f;
     }
     if (player.speed > max_speed) player.speed = max_speed;
 
     int drifting_now = drift_btn || drift_lock;
     float grip_factor = 1.0f + tire_lvl * 0.06f;
-    float turn_rate = drifting_now ? (2.05f * (car_model == 1 ? 1.12f : 1.0f))
-                                   : (tcs_on ? (1.55f * grip_factor) : 1.85f);
-    float speed_factor = fminf(fabsf(player.speed) / 8.0f, 1.0f);
+    float turn_rate = drifting_now ? (2.15f * (car_model == 1 ? 1.12f : 1.0f))
+                                   : (tcs_on ? (1.75f * grip_factor) : 2.00f);
+    float speed_factor = fminf(fabsf(player.speed) / 6.0f, 1.0f);
     float dir_sign = (player.speed >= -0.2f) ? 1.0f : -1.0f;
 
+    // التوجيه المباشر مع حركة السيارة
     player.heading += steer * turn_rate * speed_factor * dir_sign * dt;
 
-    float target_drift = (drifting_now && fabsf(player.speed) > 6.0f) ? (steer * 0.24f) : 0.0f;
-    player.drift_angle += (target_drift - player.drift_angle) * fminf(9.0f * dt, 1.0f);
+    float target_slip = (drifting_now && fabsf(player.speed) > 5.0f) ? (steer * 0.22f)
+                      : (!tcs_on && fabsf(player.speed) > 8.0f ? steer * 0.09f : 0.0f);
+    player.slip_angle += (target_slip - player.slip_angle) * fminf(11.0f * dt, 1.0f);
 
-    float fx = sinf(player.heading);
-    float fz = cosf(player.heading);
-    float target_vx = fx * player.speed;
-    float target_vz = fz * player.speed;
-    float blend = drifting_now ? 2.6f : (tcs_on ? 8.5f : 5.2f);
-    player.vx += (target_vx - player.vx) * fminf(blend * dt, 1.0f);
-    player.vz += (target_vz - player.vz) * fminf(blend * dt, 1.0f);
+    float move_heading = player.heading - player.slip_angle * 0.35f;
+    player.vx = sinf(move_heading) * player.speed;
+    player.vz = cosf(move_heading) * player.speed;
 
     float next_x = player.x + player.vx * dt;
     float next_z = player.z + player.vz * dt;
@@ -571,17 +544,15 @@ static void update_car(SceCtrlData *pad, float dt) {
                 if (fabsf(dx) > fabsf(dz)) next_x = blocks[b][0] + (dx >= 0 ? 14.0f : -14.0f);
                 else next_z = blocks[b][1] + (dz >= 0 ? 14.0f : -14.0f);
                 player.speed *= 0.6f;
-                player.vx *= 0.5f;
-                player.vz *= 0.5f;
             }
         }
-        if (next_x < -280.0f) next_x = -280.0f;
-        if (next_x >  280.0f) next_x =  280.0f;
-        if (next_z < -280.0f) next_z = -280.0f;
-        if (next_z >  280.0f) next_z =  280.0f;
+        if (next_x < -300.0f) next_x = -300.0f;
+        if (next_x >  300.0f) next_x =  300.0f;
+        if (next_z < -300.0f) next_z = -300.0f;
+        if (next_z >  300.0f) next_z =  300.0f;
     } else {
-        if (next_x < -8.2f) { next_x = -8.2f; player.vx = 1.2f; player.speed *= 0.90f; }
-        if (next_x >  3.2f) { next_x =  3.2f; player.vx = -1.2f; player.speed *= 0.90f; }
+        if (next_x < -8.2f) { next_x = -8.2f; player.speed *= 0.90f; }
+        if (next_x >  3.2f) { next_x =  3.2f; player.speed *= 0.90f; }
         player.score += (int)(player.speed * 1.1f * dt);
         if (mode == MODE_RACE) {
             player.progress = next_z / 950.0f;
@@ -599,7 +570,7 @@ static void update_car(SceCtrlData *pad, float dt) {
     float abs_spd = fabsf(player.speed);
     if (player.speed < -0.5f) {
         player.gear = -1;
-        player.rpm = 1600.0f + (abs_spd / 7.5f) * 3000.0f;
+        player.rpm = 1600.0f + (abs_spd / 8.0f) * 3000.0f;
     } else {
         player.gear = 1 + (int)(abs_spd / 6.5f);
         if (player.gear > 6) player.gear = 6;
@@ -614,7 +585,7 @@ static void update_car(SceCtrlData *pad, float dt) {
     float target_spool = boosting ? 1.0f : ((accel && player.rpm > 3600.0f) ? 0.45f : 0.0f);
     g_turbo_spool += (target_spool - g_turbo_spool) * fminf(5.0f * dt, 1.0f);
     g_bov_decay = fmaxf(g_bov_decay - 2.6f * dt, 0.0f);
-    g_drift_amount = fminf(fabsf(player.drift_angle) * 2.0f, 1.0f);
+    g_drift_amount = fminf(fabsf(player.slip_angle) * 2.2f, 1.0f);
 
     if (mode != MODE_OPEN_ROAM) {
         float fwd_lanes[3] = {-5.4f, -2.5f, 0.4f};
@@ -656,6 +627,10 @@ static unsigned int get_sky_color(int in_tunnel) {
 }
 
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
+    int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 620.0f) > 550.0f);
+    int night = (road_theme == 2) || in_tunnel;
+    unsigned int sky_col = get_sky_color(in_tunnel);
+
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
     sceGuDisable(GU_CULL_FACE);
@@ -663,16 +638,17 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGuDepthFunc(GU_LEQUAL);
     sceGuDepthMask(GU_FALSE);
 
-    int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 620.0f) > 550.0f);
-    int night = (road_theme == 2) || in_tunnel;
-    sceGuClearColor(get_sky_color(in_tunnel));
+    sceGuEnable(GU_FOG);
+    sceGuFog(55.0f, 225.0f, sky_col);
+
+    sceGuClearColor(sky_col);
     sceGuClearDepth(0xFFFF);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 
     sceGumMatrixMode(GU_PROJECTION);
     sceGumLoadIdentity();
     float fov = 60.0f + fminf(fabsf(player.speed) * 0.14f, 8.0f);
-    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.5f, 320.0f);
+    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.5f, 260.0f);
 
     sceGumMatrixMode(GU_VIEW);
     sceGumLoadIdentity();
@@ -700,7 +676,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     } else {
         float dist = (cam_mode == 1) ? 11.4f : 8.2f;
         float height = (cam_mode == 1) ? 5.0f : 3.6f;
-        float cam_yaw = player.heading + player.drift_angle * 0.12f * sens_scale;
+        float cam_yaw = player.heading + player.slip_angle * 0.10f * sens_scale;
         cam_x = player.x - sinf(cam_yaw) * dist;
         cam_y = player.y + height;
         cam_z = player.z - cosf(cam_yaw) * dist;
@@ -720,18 +696,18 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     if (mode_bg == 2) {
         draw_ground_tile_3d(0.0f, 0.0f, 0.0f, 180.0f, 0xFF282D37);
         draw_car_3d(0.0f, 0.0f, 0.0f, 0.45f, paint_colors[paint_idx], 0, 1, car_model);
+        sceGuDisable(GU_FOG);
         return;
     }
 
     float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        // شبكة أرضية تتبع اللاعب بقفزات 120m لمنع اختفاء الأرض نهائياً
-        float snap_x = floorf(player.x / 120.0f) * 120.0f;
-        float snap_z = floorf(player.z / 120.0f) * 120.0f;
+        float snap_x = floorf(player.x / 100.0f) * 100.0f;
+        float snap_z = floorf(player.z / 100.0f) * 100.0f;
         unsigned int ground_col = night ? 0xFF1F3824 : 0xFF2E5C34;
         for (int gx = -2; gx <= 2; gx++) {
             for (int gz = -2; gz <= 2; gz++) {
-                draw_ground_tile_3d(snap_x + gx * 120.0f, 0.0f, snap_z + gz * 120.0f, 122.0f, ground_col);
+                draw_ground_tile_3d(snap_x + gx * 100.0f, 0.0f, snap_z + gz * 100.0f, 102.0f, ground_col);
             }
         }
 
@@ -742,6 +718,11 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         draw_box_3d(112.0f, 0.04f, 0.0f, 22.0f, 0.08f, 560.0f, 0xFF2A2D32);
         draw_box_3d(-112.0f, 0.04f, 0.0f, 22.0f, 0.08f, 560.0f, 0xFF2A2D32);
 
+        for (int s = -10; s <= 10; s++) {
+            draw_box_3d(0.0f, 0.10f, s * 22.0f, 0.28f, 0.04f, 10.0f, 0xFFE8C85A);
+            draw_box_3d(s * 22.0f, 0.10f, 0.0f, 10.0f, 0.04f, 0.28f, 0xFFE8C85A);
+        }
+
         float blocks[4][2] = {{-56.0f, -56.0f}, {56.0f, -56.0f}, {-56.0f, 56.0f}, {56.0f, 56.0f}};
         unsigned int bcol[4] = {0xFF4F5D6B, 0xFF5D4E40, 0xFF3E5A4E, 0xFF4E4E69};
         for (int b = 0; b < 4; b++) {
@@ -751,18 +732,23 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     } else {
         float base_z = floorf(ref_z / 24.0f) * 24.0f;
         unsigned int grass_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
-        for (int seg = -12; seg < 16; seg++) {
+        for (int seg = -10; seg < 14; seg++) {
             float sz = base_z + seg * 24.0f;
-            draw_ground_tile_3d(0.0f, 0.0f, sz, 260.0f, grass_col);
+            draw_ground_tile_3d(0.0f, 0.0f, sz, 240.0f, grass_col);
 
             draw_box_3d(-2.5f, 0.06f, sz, 12.6f, 0.12f, 24.0f, in_tunnel ? 0xFF202226 : 0xFF2B2E33);
+            draw_box_3d(-4.5f, 0.14f, sz, 0.16f, 0.03f, 8.0f, 0xFFF4F4F4);
+            draw_box_3d(-0.5f, 0.14f, sz, 0.16f, 0.03f, 8.0f, 0xFFF4F4F4);
+
             draw_box_3d( 6.1f, 0.18f, sz, 3.8f, 0.36f, 24.0f, 0xFF367C3E);
             draw_box_3d(14.5f, 0.06f, sz, 12.6f, 0.12f, 24.0f, in_tunnel ? 0xFF202226 : 0xFF2B2E33);
+            draw_box_3d(12.5f, 0.14f, sz, 0.16f, 0.03f, 8.0f, 0xFFE8C85A);
+            draw_box_3d(16.5f, 0.14f, sz, 0.16f, 0.03f, 8.0f, 0xFFE8C85A);
         }
 
         if (mode_bg == 0) {
             for (int i = 0; i < 12; i++) {
-                if (traffic[i].active && fabsf(traffic[i].z - player.z) < 220.0f) {
+                if (traffic[i].active && fabsf(traffic[i].z - player.z) < 200.0f) {
                     float yaw = (traffic[i].dir == -1) ? PI : 0.0f;
                     draw_car_3d(traffic[i].x, 0.0f, traffic[i].z, yaw, traffic[i].color, 0, 0, traffic[i].style);
                 }
@@ -772,10 +758,12 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     if (mode_bg == 0) {
         int braking = (pad->Buttons & PSP_CTRL_SQUARE) != 0;
-        draw_car_3d(player.x, player.y, player.z, player.heading + player.drift_angle, paint_colors[paint_idx], braking, 1, car_model);
+        draw_car_3d(player.x, player.y, player.z, player.heading + player.slip_angle, paint_colors[paint_idx], braking, 1, car_model);
     } else {
         draw_car_3d(-2.5f, 0.0f, ref_z + 2.0f, 0.0f, paint_colors[paint_idx], 0, 1, car_model);
     }
+
+    sceGuDisable(GU_FOG);
 }
 
 static void render_hud_2d(void) {
@@ -801,7 +789,7 @@ static void render_hud_2d(void) {
         draw_text_2d(190, 17, 1.25f, 0xFFFFFFFF, combo_toast_text);
     }
 
-    int drifting_active = drift_lock || (fabsf(player.drift_angle) > 0.10f);
+    int drifting_active = drift_lock || (fabsf(player.slip_angle) > 0.10f);
     draw_rect_2d(10, 214, 40, 16, drifting_active ? 0xFF00EEFF : 0x883A404A);
     draw_text_2d(15, 219, 1.2f, drifting_active ? 0xFF000000 : 0xFFFFFFFF, "DRF");
     draw_rect_2d(54, 214, 40, 16, (cam_mode == 2) ? 0xFFFFAA22 : 0x883A404A);
