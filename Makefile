@@ -8,7 +8,7 @@ ASFLAGS = $(CFLAGS)
 
 LIBDIR =
 LDFLAGS =
-STDLIBS = -lpspgu -lpspgum -lpspaudiolib -lpspaudio -lm -lc
+LIBS = -lpspgum -lpspgu -lpspaudiolib -lpspaudio -lm -lc
 
 EXTRA_TARGETS = EBOOT.PBP
 PSP_EBOOT_TITLE = Dream Drift 3D
