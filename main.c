@@ -548,12 +548,12 @@ static void update_car(SceCtrlData *pad, float dt) {
     if (player.speed > max_speed) player.speed = max_speed;
 
     /* --- Realistic steering --- */
+    int drifting_now = drift_btn || drift_lock;
     float speed_ratio = fminf(fabsf(player.speed) / max_speed, 1.0f);
     float turn_rate = (1.8f - speed_ratio * 0.9f) * (drifting_now ? 1.4f : 1.0f);
     float speed_factor = fminf(fabsf(player.speed) / 6.0f, 1.0f);
     float dir_sign = (player.speed >= -0.2f) ? 1.0f : -1.0f;
 
-    int drifting_now = drift_btn || drift_lock;
     float grip_factor = 1.0f + tire_lvl * 0.06f;
     float turn_rate_mod = turn_rate * (tcs_on ? 1.0f : 1.15f) * grip_factor;
 
