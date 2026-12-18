@@ -56,7 +56,7 @@ typedef struct {
     int active;
     unsigned int color;
     int style;
-    int dir;
+    int dir; // 1: forward, -1: return
 } TrafficCar;
 
 typedef struct {
@@ -80,11 +80,12 @@ static int menu_sel = 0;
 static int garage_sel = 0;
 static int settings_sel = 0;
 
-// 4 سيارات (جاهزة للتوسع مستقبلاً إلى 20+ سيارة)
+// قاعدة سيارات قابلة للتوسع مستقبلاً إلى 20+ سيارة
 static int car_owned[4] = {1, 0, 0, 0};
 static const int car_price[4] = {0, 300, 600, 900};
+static const char *car_names[4] = {"S15 STREET", "RX DRIFT", "GTR TURBO", "V8 MUSCLE"};
 static int car_model = 0;
-static int paint_idx = 0;
+static int paint_idx = 5; // أبيض افتراضي قريب من الصورة المرجعية
 static int spoiler_on = 1;
 static int ride_height = 0;
 static int engine_lvl = 1;
@@ -93,26 +94,25 @@ static int brake_lvl  = 1;
 static int tire_lvl   = 1;
 
 static const unsigned int paint_colors[6] = {
-    0xFF3A414E, // رمادي معدني
-    0xFF2230E8, // أحمر
-    0xFFE89E1E, // أزرق
-    0xFF32BC68, // أخضر
-    0xFF00D6FF, // أصفر ذهبي
-    0xFFF2F5F8  // أبيض
+    0xFF3A414E,
+    0xFF2230E8,
+    0xFFE89E1E,
+    0xFF32BC68,
+    0xFF00D6FF,
+    0xFFF2F5F8
 };
 
-// الإعدادات
-static int lang_ar = 0;
+// الإعدادات (إنجليزية نظيفة + إطفاء/تشغيل الأنوار)
 static int audio_vol = 2;
 static int cam_sens = 3;
-static int traffic_density = 2;
-static int road_theme = 0;
+static int traffic_density = 1; // 1: LOW, 2: MED, 3: HIGH
+static int road_theme = 2;      // 0: DAY, 1: SUNSET, 2: NIGHT/MOUNTAIN
 static int show_minimap = 1;
 
 static Car player;
-static TrafficCar traffic[18];
+static TrafficCar traffic[12];
 
-static int cam_mode = 0;
+static int cam_mode = 0;       // 0: CHASE, 1: FAR, 2: HOOD
 static int drift_lock = 0;
 static int lights_on = 1;
 static int tcs_on = 1;
@@ -120,8 +120,8 @@ static float menu_cam_t = 0.0f;
 static float garage_yaw = 0.75f;
 
 // صوت محرك هادئ
-static volatile float g_engine_freq = 56.0f;
-static volatile float g_engine_amp = 0.07f;
+static volatile float g_engine_freq = 54.0f;
+static volatile float g_engine_amp = 0.06f;
 static volatile float g_turbo_whine = 0.0f;
 static volatile float g_drift_amount = 0.0f;
 static float g_phase_main = 0.0f;
@@ -138,7 +138,7 @@ static void audio_callback(void *buf, unsigned int reqn, void *pdata) {
     (void)pdata;
     short *out = (short *)buf;
     float sample_rate = 44100.0f;
-    float vol_scale = ((float)audio_vol / 5.0f) * 0.48f;
+    float vol_scale = ((float)audio_vol / 5.0f) * 0.42f;
 
     for (unsigned int i = 0; i < reqn; i++) {
         g_phase_main += g_engine_freq / sample_rate;
@@ -147,19 +147,19 @@ static void audio_callback(void *buf, unsigned int reqn, void *pdata) {
         g_phase_sub += (g_engine_freq * 0.5f) / sample_rate;
         if (g_phase_sub >= 1.0f) g_phase_sub -= 1.0f;
 
-        float eng = sinf(g_phase_main * 2.0f * PI) * 0.58f +
-                    sinf(g_phase_sub * 2.0f * PI) * 0.52f;
+        float eng = sinf(g_phase_main * 2.0f * PI) * 0.55f +
+                    sinf(g_phase_sub * 2.0f * PI) * 0.45f;
 
-        g_phase_turbo += (360.0f + g_turbo_whine * 240.0f) / sample_rate;
+        g_phase_turbo += (340.0f + g_turbo_whine * 210.0f) / sample_rate;
         if (g_phase_turbo >= 1.0f) g_phase_turbo -= 1.0f;
-        float turbo = sinf(g_phase_turbo * 2.0f * PI) * (g_turbo_whine * 0.012f);
+        float turbo = sinf(g_phase_turbo * 2.0f * PI) * (g_turbo_whine * 0.01f);
 
         float noise = ((float)(fast_rand() & 0xFFFF) / 32768.0f) - 1.0f;
-        float screech = noise * (g_drift_amount * 0.035f);
+        float screech = noise * (g_drift_amount * 0.03f);
 
         float sample = (eng * g_engine_amp + turbo + screech) * vol_scale;
-        if (sample > 0.70f) sample = 0.70f;
-        if (sample < -0.70f) sample = -0.70f;
+        if (sample > 0.65f) sample = 0.65f;
+        if (sample < -0.65f) sample = -0.65f;
 
         short s = (short)(sample * 32767.0f);
         out[i * 2] = s;
@@ -226,42 +226,42 @@ static void draw_rect_2d(float x, float y, float w, float h, unsigned int color)
 
 static void draw_text_2d(float x, float y, float scale, unsigned int color, const char *txt) {
     float cx = x;
+    unsigned int shadow = 0xAA070A0F;
     for (int i = 0; txt[i] != '\0'; i++) {
         char c = txt[i];
         for (int r = 0; r < 7; r++) {
             unsigned char bits = glyph_5x7(c, r);
             for (int col = 0; col < 5; col++) {
                 if (bits & (1 << (4 - col))) {
+                    draw_rect_2d(cx + col * scale + 1.0f, y + r * scale + 1.0f, scale, scale, shadow);
                     draw_rect_2d(cx + col * scale, y + r * scale, scale, scale, color);
                 }
             }
         }
-        cx += 6.0f * scale;
+        cx += 5.8f * scale;
     }
 }
 
 static void draw_btn_icon(float x, float y, int kind, unsigned int col) {
-    if (kind == 0) draw_text_2d(x, y, 1.5f, col, "X");
-    else if (kind == 1) draw_text_2d(x, y, 1.5f, col, "O");
+    if (kind == 0) draw_text_2d(x, y, 1.4f, col, "X");
+    else if (kind == 1) draw_text_2d(x, y, 1.4f, col, "O");
     else if (kind == 2) {
-        draw_rect_2d(x, y, 9, 2, col);
-        draw_rect_2d(x, y + 7, 9, 2, col);
-        draw_rect_2d(x, y, 2, 9, col);
-        draw_rect_2d(x + 7, y, 2, 9, col);
+        draw_rect_2d(x, y, 8, 1.6f, col);
+        draw_rect_2d(x, y + 6.4f, 8, 1.6f, col);
+        draw_rect_2d(x, y, 1.6f, 8, col);
+        draw_rect_2d(x + 6.4f, y, 1.6f, 8, col);
     } else {
-        draw_rect_2d(x + 4, y, 2, 2, col);
-        draw_rect_2d(x + 2, y + 2, 6, 2, col);
-        draw_rect_2d(x, y + 5, 10, 2, col);
-        draw_rect_2d(x + 1, y + 3, 2, 4, col);
-        draw_rect_2d(x + 7, y + 3, 2, 4, col);
+        draw_rect_2d(x + 3.5f, y, 2, 2, col);
+        draw_rect_2d(x + 2, y + 2, 5, 2, col);
+        draw_rect_2d(x, y + 5, 9, 2, col);
     }
 }
 
 static void draw_bar_2d(float x, float y, int level, int max_lvl, unsigned int fill_col) {
     float step = 11.0f;
     for (int i = 0; i < max_lvl; i++) {
-        unsigned int col = (i < level) ? fill_col : 0x663A404A;
-        draw_rect_2d(x + i * (step + 2.0f), y, step, 7.0f, col);
+        unsigned int col = (i < level) ? fill_col : 0x553A404A;
+        draw_rect_2d(x + i * (step + 2.0f), y, step, 6.5f, col);
     }
 }
 
@@ -346,75 +346,85 @@ static void draw_cone_y(float cx, float base_y, float cz, float radius, float he
 
 static void draw_tree_3d(float x, float z, float scale) {
     draw_box_3d(x, 0.8f * scale, z, 0.34f * scale, 1.6f * scale, 0.34f * scale, 0xFF28476B);
-    draw_cone_y(x, 1.4f * scale, z, 1.45f * scale, 1.8f * scale, 8, 0xFF2E8B3A);
-    draw_cone_y(x, 2.4f * scale, z, 1.05f * scale, 1.5f * scale, 8, 0xFF3FB34D);
+    draw_cone_y(x, 1.3f * scale, z, 1.45f * scale, 1.9f * scale, 8, 0xFF2B7A3B);
+    draw_cone_y(x, 2.3f * scale, z, 1.05f * scale, 1.6f * scale, 8, 0xFF3AA34E);
+}
+
+static void draw_lamp_3d(float x, float z, int night) {
+    draw_box_3d(x, 2.5f, z, 0.18f, 5.0f, 0.18f, 0xFF454D59);
+    draw_box_3d(x, 5.0f, z, 0.9f, 0.16f, 0.24f, 0xFF454D59);
+    draw_box_3d(x, 4.86f, z, 0.55f, 0.12f, 0.18f, night ? 0xFF99E8FF : 0xFF8899AA);
 }
 
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
-    float lift = is_player ? (ride_height * 0.10f) : 0.0f;
-    float length_s = (style == 3) ? 4.50f : (style == 1 ? 4.15f : 4.30f);
+    float lift = is_player ? (ride_height * 0.08f) : 0.0f;
+    float length_s = (style == 3) ? 4.55f : (style == 1 ? 4.20f : 4.35f);
     float width_s  = (style == 3) ? 2.08f : 1.96f;
 
-    // ظل ملامس للطريق
+    // تحويل موحد للسيارة وظلها حتى لا ينفصل الظل أبداً
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
-    draw_box_3d(x, 0.04f, z, width_s + 0.25f, 0.02f, length_s + 0.25f, 0x99090B0F);
-
-    // تحويل السيارة بالكامل أعلى الطريق
-    sceGumMatrixMode(GU_MODEL);
-    sceGumLoadIdentity();
-    ScePspFVector3 pos = {x, y + 0.54f + lift, z};
+    ScePspFVector3 pos = {x, y + 0.52f + lift, z};
     ScePspFVector3 rot = {0.0f, -yaw, 0.0f};
     sceGumTranslate(&pos);
     sceGumRotateXYZ(&rot);
 
-    draw_box_3d(0.0f, 0.18f, 0.0f, width_s, 0.38f, length_s, body_col);
-    draw_box_3d(0.0f, 0.36f, length_s * 0.25f, width_s * 0.90f, 0.16f, length_s * 0.40f, body_col);
-    draw_box_3d(0.0f, 0.14f, length_s * 0.51f, width_s * 0.64f, 0.16f, 0.12f, 0xFF10141A);
-    draw_box_3d(0.0f, 0.55f, -0.22f, width_s * 0.78f, 0.36f, length_s * 0.44f, 0xFF1C232D);
+    // ظل ملامس أسفل السيارة
+    draw_box_3d(0.0f, -0.46f - lift, 0.0f, width_s + 0.30f, 0.03f, length_s + 0.30f, 0x88080A0D);
+
+    // هيكل أنعم بمراحل (مقدمة مائلة + جسم + سقف زجاجي)
+    draw_box_3d(0.0f, 0.16f, 0.0f, width_s, 0.34f, length_s, body_col);
+    draw_box_3d(0.0f, 0.32f, length_s * 0.24f, width_s * 0.90f, 0.14f, length_s * 0.42f, body_col);
+    draw_box_3d(0.0f, 0.43f, length_s * 0.38f, width_s * 0.78f, 0.08f, length_s * 0.20f, body_col);
+    draw_box_3d(0.0f, 0.12f, length_s * 0.51f, width_s * 0.66f, 0.16f, 0.12f, 0xFF10141A);
+
+    // قمرة قيادة
+    draw_box_3d(0.0f, 0.51f, -0.20f, width_s * 0.78f, 0.30f, length_s * 0.44f, 0xFF19202A);
+    draw_box_3d(0.0f, 0.65f, -0.25f, width_s * 0.70f, 0.06f, length_s * 0.34f, body_col);
 
     if (!is_player || spoiler_on) {
-        draw_box_3d(0.0f, 0.66f, -length_s * 0.46f, width_s * 1.02f, 0.08f, 0.30f, body_col);
-        draw_box_3d(-width_s * 0.36f, 0.46f, -length_s * 0.46f, 0.09f, 0.28f, 0.18f, 0xFF14181E);
-        draw_box_3d( width_s * 0.36f, 0.46f, -length_s * 0.46f, 0.09f, 0.28f, 0.18f, 0xFF14181E);
+        draw_box_3d(0.0f, 0.62f, -length_s * 0.47f, width_s * 1.02f, 0.07f, 0.28f, body_col);
+        draw_box_3d(-width_s * 0.36f, 0.44f, -length_s * 0.47f, 0.08f, 0.26f, 0.16f, 0xFF14181E);
+        draw_box_3d( width_s * 0.36f, 0.44f, -length_s * 0.47f, 0.08f, 0.26f, 0.16f, 0xFF14181E);
     }
 
     float wx = width_s * 0.52f;
     float wz = length_s * 0.31f;
-    draw_cylinder_z(-wx, -0.10f,  wz, 0.38f, 0.28f, 10, 0xFF121418);
-    draw_cylinder_z( wx, -0.10f,  wz, 0.38f, 0.28f, 10, 0xFF121418);
-    draw_cylinder_z(-wx, -0.10f, -wz, 0.38f, 0.28f, 10, 0xFF121418);
-    draw_cylinder_z( wx, -0.10f, -wz, 0.38f, 0.28f, 10, 0xFF121418);
+    draw_cylinder_z(-wx, -0.12f,  wz, 0.36f, 0.26f, 10, 0xFF121418);
+    draw_cylinder_z( wx, -0.12f,  wz, 0.36f, 0.26f, 10, 0xFF121418);
+    draw_cylinder_z(-wx, -0.12f, -wz, 0.36f, 0.26f, 10, 0xFF121418);
+    draw_cylinder_z( wx, -0.12f, -wz, 0.36f, 0.26f, 10, 0xFF121418);
 
-    unsigned int tail_col = brake_lights ? 0xFF2222FF : 0xFF000099;
-    draw_box_3d(-width_s * 0.34f, 0.22f, -length_s * 0.51f, 0.46f, 0.14f, 0.10f, tail_col);
-    draw_box_3d( width_s * 0.34f, 0.22f, -length_s * 0.51f, 0.46f, 0.14f, 0.10f, tail_col);
+    unsigned int tail_col = brake_lights ? 0xFF2222FF : 0xFF1111CC;
+    draw_box_3d(-width_s * 0.34f, 0.20f, -length_s * 0.51f, 0.48f, 0.13f, 0.10f, tail_col);
+    draw_box_3d( width_s * 0.34f, 0.20f, -length_s * 0.51f, 0.48f, 0.13f, 0.10f, tail_col);
 
     if (lights_on) {
-        draw_box_3d(-width_s * 0.34f, 0.22f,  length_s * 0.51f, 0.44f, 0.13f, 0.10f, 0xFFE8FFFF);
-        draw_box_3d( width_s * 0.34f, 0.22f,  length_s * 0.51f, 0.44f, 0.13f, 0.10f, 0xFFE8FFFF);
+        draw_box_3d(-width_s * 0.34f, 0.20f,  length_s * 0.51f, 0.44f, 0.12f, 0.10f, 0xFFE8FFFF);
+        draw_box_3d( width_s * 0.34f, 0.20f,  length_s * 0.51f, 0.44f, 0.12f, 0.10f, 0xFFE8FFFF);
     }
 
     sceGumLoadIdentity();
 }
 
 static void init_traffic(void) {
-    float fwd_lanes[3] = {-4.4f, -2.2f, 0.0f};
-    float ret_lanes[3] = { 9.8f, 12.0f, 14.2f};
-    int count = (traffic_density == 1) ? 8 : (traffic_density == 3 ? 18 : 13);
+    // مسارات أوسع لتسهيل التجاوز
+    float fwd_lanes[3] = {-5.4f, -2.5f, 0.4f};
+    float ret_lanes[3] = {11.6f, 14.5f, 17.4f};
+    int count = (traffic_density == 1) ? 5 : (traffic_density == 3 ? 10 : 7);
     unsigned int palette[5] = {
         0xFF3355FF, 0xFF33DD66, 0xFFEEAA22, 0xFFFF55AA, 0xFFDDDDDD
     };
 
-    for (int i = 0; i < 18; i++) {
+    for (int i = 0; i < 12; i++) {
         int is_ret = (mode != MODE_OPEN_ROAM && (i % 4 == 3));
         int lane = i % 3;
         traffic[i].dir = is_ret ? -1 : 1;
         traffic[i].lane = lane;
         traffic[i].x = is_ret ? ret_lanes[lane] : fwd_lanes[lane];
-        traffic[i].z = player.z + (is_ret ? 80.0f : 32.0f) + i * 22.0f;
-        traffic[i].is_bot = (mode == MODE_RACE && !is_ret && i < 4) ? 1 : 0;
-        traffic[i].speed = is_ret ? -18.0f : (traffic[i].is_bot ? (26.0f + i * 1.4f) : (12.0f + (i % 3) * 3.0f));
+        traffic[i].z = player.z + (is_ret ? 95.0f : 48.0f) + i * 38.0f;
+        traffic[i].is_bot = (mode == MODE_RACE && !is_ret && i < 2) ? 1 : 0;
+        traffic[i].speed = is_ret ? -12.0f : (traffic[i].is_bot ? (18.0f + i * 1.1f) : (9.0f + (i % 3) * 2.0f));
         traffic[i].active = (mode == MODE_OPEN_ROAM || i < count) ? 1 : 0;
         traffic[i].color = palette[i % 5];
         traffic[i].style = i % 4;
@@ -425,7 +435,7 @@ static void reset_player(GameMode selected_mode) {
     int saved_coins = player.coins;
     mode = selected_mode;
     memset(&player, 0, sizeof(Car));
-    player.x = -2.2f;
+    player.x = -2.5f;
     player.coins = saved_coins;
     player.gear = 1;
     player.rpm = 1000.0f;
@@ -459,16 +469,17 @@ static void update_car(SceCtrlData *pad, float dt) {
     if (steer > 1.0f) steer = 1.0f;
     if (steer < -1.0f) steer = -1.0f;
 
-    float max_speed = 42.0f + engine_lvl * 4.5f + car_model * 2.0f;
-    float accel_force = 22.0f + engine_lvl * 2.8f + car_model * 1.2f;
-    float brake_force = 35.0f + brake_lvl * 5.0f;
+    // سرعات واقعية ومتوازنة
+    float max_speed = 28.0f + engine_lvl * 2.8f + car_model * 1.4f;
+    float accel_force = 16.0f + engine_lvl * 2.0f + car_model * 0.9f;
+    float brake_force = 28.0f + brake_lvl * 4.0f;
 
     int boosting = 0;
-    if (turbo_btn && player.boost_fuel > 2.0f && player.speed > 4.0f) {
+    if (turbo_btn && player.boost_fuel > 2.0f && player.speed > 3.0f) {
         boosting = 1;
-        max_speed += 12.0f + turbo_lvl * 2.0f;
-        accel_force += 12.0f + turbo_lvl * 2.0f;
-        player.boost_fuel -= (26.0f - turbo_lvl * 2.2f) * dt;
+        max_speed += 8.0f + turbo_lvl * 1.4f;
+        accel_force += 8.5f + turbo_lvl * 1.4f;
+        player.boost_fuel -= (24.0f - turbo_lvl * 2.0f) * dt;
         if (player.boost_fuel < 0.0f) player.boost_fuel = 0.0f;
     } else {
         player.boost_fuel += (12.0f + turbo_lvl * 1.5f) * dt;
@@ -481,36 +492,36 @@ static void update_car(SceCtrlData *pad, float dt) {
         if (player.speed > 0.6f) {
             player.speed -= brake_force * dt;
         } else {
-            player.speed -= 13.0f * dt;
-            if (player.speed < -11.0f) player.speed = -11.0f;
+            player.speed -= 10.0f * dt;
+            if (player.speed < -8.5f) player.speed = -8.5f;
         }
     } else {
-        player.speed *= powf(0.48f, dt);
+        player.speed *= powf(0.55f, dt);
         if (fabsf(player.speed) < 0.1f) player.speed = 0.0f;
     }
     if (player.speed > max_speed) player.speed = max_speed;
 
     int drifting_now = drift_btn || drift_lock;
     float grip_factor = 1.0f + tire_lvl * 0.06f;
-    float turn_rate = drifting_now ? (2.50f * (car_model == 1 ? 1.15f : 1.0f))
-                                   : (tcs_on ? (1.75f * grip_factor) : 2.10f);
-    float speed_factor = fminf(fabsf(player.speed) / 9.0f, 1.0f);
+    float turn_rate = drifting_now ? (2.35f * (car_model == 1 ? 1.15f : 1.0f))
+                                   : (tcs_on ? (1.70f * grip_factor) : 2.00f);
+    float speed_factor = fminf(fabsf(player.speed) / 8.0f, 1.0f);
     float dir_sign = (player.speed >= -0.2f) ? 1.0f : -1.0f;
 
     player.heading += steer * turn_rate * speed_factor * dir_sign * dt;
 
     float target_lat = 0.0f;
     float target_drift = 0.0f;
-    if (fabsf(player.speed) > 8.0f && fabsf(steer) > 0.18f) {
+    if (fabsf(player.speed) > 6.0f && fabsf(steer) > 0.18f) {
         if (drifting_now) {
-            target_drift = steer * 0.48f;
-            target_lat = steer * 7.0f;
-            player.speed *= powf(0.89f, dt);
-            player.score += (int)(28.0f * dt);
-            player.coins += (int)(3.0f * dt);
+            target_drift = steer * 0.44f;
+            target_lat = steer * 5.8f;
+            player.speed *= powf(0.91f, dt);
+            player.score += (int)(24.0f * dt);
+            player.coins += (int)(2.0f * dt);
         } else if (!tcs_on) {
-            target_drift = steer * 0.22f;
-            target_lat = steer * 3.0f;
+            target_drift = steer * 0.20f;
+            target_lat = steer * 2.5f;
         }
     }
     player.lat_vel += (target_lat - player.lat_vel) * fminf(6.5f * dt, 1.0f);
@@ -521,63 +532,74 @@ static void update_car(SceCtrlData *pad, float dt) {
     float rx = cosf(player.heading);
     float rz = -sinf(player.heading);
 
-    player.vx = fx * player.speed + rx * player.lat_vel;
-    player.vz = fz * player.speed + rz * player.lat_vel;
-    player.x += player.vx * dt;
-    player.z += player.vz * dt;
+    float next_x = player.x + (fx * player.speed + rx * player.lat_vel) * dt;
+    float next_z = player.z + (fz * player.speed + rz * player.lat_vel) * dt;
 
-    if (mode != MODE_OPEN_ROAM) {
-        if (player.x < -6.2f) { player.x = -6.2f; player.lat_vel = 2.0f; player.speed *= 0.88f; }
-        if (player.x >  1.8f) { player.x =  1.8f; player.lat_vel = -2.0f; player.speed *= 0.88f; }
-        player.score += (int)(player.speed * 1.5f * dt);
+    // منع الدخول العشوائي داخل كتل المباني في المدينة المفتوحة
+    if (mode == MODE_OPEN_ROAM) {
+        float blocks[4][2] = {{-44.0f, -44.0f}, {44.0f, -44.0f}, {-44.0f, 44.0f}, {44.0f, 44.0f}};
+        for (int b = 0; b < 4; b++) {
+            float dx = next_x - blocks[b][0];
+            float dz = next_z - blocks[b][1];
+            if (fabsf(dx) < 12.5f && fabsf(dz) < 12.5f) {
+                if (fabsf(dx) > fabsf(dz)) next_x = blocks[b][0] + (dx >= 0 ? 12.5f : -12.5f);
+                else next_z = blocks[b][1] + (dz >= 0 ? 12.5f : -12.5f);
+                player.speed *= 0.65f;
+            }
+        }
+        if (next_x < -190.0f) next_x = -190.0f;
+        if (next_x >  190.0f) next_x =  190.0f;
+        if (next_z < -190.0f) next_z = -190.0f;
+        if (next_z >  190.0f) next_z =  190.0f;
+    } else {
+        if (next_x < -8.2f) { next_x = -8.2f; player.lat_vel = 1.6f; player.speed *= 0.90f; }
+        if (next_x >  3.2f) { next_x =  3.2f; player.lat_vel = -1.6f; player.speed *= 0.90f; }
+        player.score += (int)(player.speed * 1.2f * dt);
         if (mode == MODE_RACE) {
-            player.progress = player.z / 900.0f;
+            player.progress = next_z / 950.0f;
             if (player.progress >= 1.0f) {
                 player.progress = 1.0f;
                 player.coins += 200;
                 state = STATE_GAMEOVER;
             }
         }
-    } else {
-        if (player.x < -140.0f) { player.x = -140.0f; player.lat_vel = 1.5f; }
-        if (player.x >  140.0f) { player.x =  140.0f; player.lat_vel = -1.5f; }
-        if (player.z < -140.0f) player.z = -140.0f;
-        if (player.z >  140.0f) player.z =  140.0f;
     }
+
+    player.x = next_x;
+    player.z = next_z;
 
     float abs_spd = fabsf(player.speed);
     if (player.speed < -0.5f) {
         player.gear = -1;
-        player.rpm = 1700.0f + (abs_spd / 11.0f) * 3800.0f;
+        player.rpm = 1600.0f + (abs_spd / 8.5f) * 3200.0f;
     } else {
-        player.gear = 1 + (int)(abs_spd / 10.5f);
+        player.gear = 1 + (int)(abs_spd / 7.5f);
         if (player.gear > 6) player.gear = 6;
-        float local_spd = fmodf(abs_spd, 10.5f);
-        float ratio = local_spd / 10.5f;
-        if (accel || boosting) ratio = fminf(ratio + 0.20f, 1.0f);
-        player.rpm = 1050.0f + ratio * 5200.0f;
+        float ratio = fmodf(abs_spd, 7.5f) / 7.5f;
+        if (accel || boosting) ratio = fminf(ratio + 0.18f, 1.0f);
+        player.rpm = 1050.0f + ratio * 5000.0f;
     }
 
-    g_engine_freq = 46.0f + (player.rpm / 6500.0f) * 105.0f + (player.gear * 5.0f);
-    g_engine_amp = (accel || boosting) ? 0.13f : (abs_spd > 1.0f ? 0.09f : 0.05f);
-    g_turbo_whine = boosting ? 0.45f : ((accel && player.rpm > 5000.0f) ? 0.12f : 0.0f);
-    g_drift_amount = fminf(fabsf(player.drift_angle) * 2.0f, 1.0f);
+    g_engine_freq = 44.0f + (player.rpm / 6500.0f) * 95.0f + (player.gear * 4.0f);
+    g_engine_amp = (accel || boosting) ? 0.11f : (abs_spd > 1.0f ? 0.08f : 0.05f);
+    g_turbo_whine = boosting ? 0.35f : 0.0f;
+    g_drift_amount = fminf(fabsf(player.drift_angle) * 1.8f, 1.0f);
 
     if (mode != MODE_OPEN_ROAM) {
-        float fwd_lanes[3] = {-4.4f, -2.2f, 0.0f};
-        float ret_lanes[3] = { 9.8f, 12.0f, 14.2f};
-        for (int i = 0; i < 18; i++) {
+        float fwd_lanes[3] = {-5.4f, -2.5f, 0.4f};
+        float ret_lanes[3] = {11.6f, 14.5f, 17.4f};
+        for (int i = 0; i < 12; i++) {
             if (!traffic[i].active) continue;
             traffic[i].z += traffic[i].speed * dt;
-            if (traffic[i].dir == 1 && traffic[i].z < player.z - 22.0f) {
-                traffic[i].z = player.z + 100.0f + (fast_rand() % 45);
+            if (traffic[i].dir == 1 && traffic[i].z < player.z - 28.0f) {
+                traffic[i].z = player.z + 135.0f + (fast_rand() % 65);
                 int new_lane = fast_rand() % 3;
                 traffic[i].lane = new_lane;
                 traffic[i].x = fwd_lanes[new_lane];
-                player.score += 50;
+                player.score += 40;
                 player.coins += 10;
-            } else if (traffic[i].dir == -1 && traffic[i].z < player.z - 40.0f) {
-                traffic[i].z = player.z + 140.0f + (fast_rand() % 60);
+            } else if (traffic[i].dir == -1 && traffic[i].z < player.z - 55.0f) {
+                traffic[i].z = player.z + 170.0f + (fast_rand() % 80);
                 int new_lane = fast_rand() % 3;
                 traffic[i].lane = new_lane;
                 traffic[i].x = ret_lanes[new_lane];
@@ -585,10 +607,10 @@ static void update_car(SceCtrlData *pad, float dt) {
             if (traffic[i].dir == 1) {
                 float dx = player.x - traffic[i].x;
                 float dz = player.z - traffic[i].z;
-                if (fabsf(dx) < 1.85f && fabsf(dz) < 3.7f) {
-                    player.speed *= 0.55f;
-                    player.z -= 1.8f;
-                    g_drift_amount = 0.8f;
+                if (fabsf(dx) < 1.85f && fabsf(dz) < 3.6f) {
+                    player.speed *= 0.65f;
+                    player.x += (dx >= 0 ? 0.7f : -0.7f);
+                    g_drift_amount = 0.6f;
                 }
             }
         }
@@ -598,8 +620,18 @@ static void update_car(SceCtrlData *pad, float dt) {
 static unsigned int get_sky_color(int in_tunnel) {
     if (in_tunnel) return 0xFF1A1E24;
     if (road_theme == 0) return 0xFFE6B46A;
-    if (road_theme == 2) return 0xFF281610;
-    return 0xFFCC7A38;
+    if (road_theme == 1) return 0xFFCC7A38;
+    return 0xFF231812; // ليلي جبلي قريب من ANGLEZERO
+}
+
+static void draw_mountains_ring(float cx, float cz, int night) {
+    unsigned int mcol1 = night ? 0xFF3A2D24 : 0xFF5A6E5B;
+    unsigned int mcol2 = night ? 0xFF2A201A : 0xFF435645;
+    for (int i = -6; i <= 6; i++) {
+        float x = cx + i * 28.0f;
+        float h = 14.0f + ((abs(i * 7) % 5) * 3.8f);
+        draw_cone_y(x, -0.5f, cz + 175.0f, 22.0f, h, 6, (i % 2 == 0) ? mcol1 : mcol2);
+    }
 }
 
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
@@ -610,15 +642,16 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGuDepthFunc(GU_LEQUAL);
     sceGuDepthMask(GU_FALSE);
 
-    int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 560.0f) > 500.0f);
+    int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 620.0f) > 550.0f);
+    int night = (road_theme == 2) || in_tunnel;
     sceGuClearColor(get_sky_color(in_tunnel));
     sceGuClearDepth(0xFFFF);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 
     sceGumMatrixMode(GU_PROJECTION);
     sceGumLoadIdentity();
-    float fov = 62.0f + fminf(fabsf(player.speed) * 0.16f, 10.0f);
-    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.5f, 240.0f);
+    float fov = 60.0f + fminf(fabsf(player.speed) * 0.14f, 8.0f);
+    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.5f, 320.0f);
 
     sceGumMatrixMode(GU_VIEW);
     sceGumLoadIdentity();
@@ -627,16 +660,16 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     float cam_x, cam_y, cam_z, look_x, look_y, look_z;
 
     if (mode_bg == 1) {
-        cam_x = 1.6f + sinf(menu_cam_t * 0.4f) * 0.8f;
-        cam_y = 3.8f;
-        cam_z = menu_cam_t * 14.0f - 7.5f;
-        look_x = -2.2f;
+        cam_x = 1.4f + sinf(menu_cam_t * 0.35f) * 0.7f;
+        cam_y = 3.9f;
+        cam_z = menu_cam_t * 10.0f - 8.5f;
+        look_x = -2.5f;
         look_y = 1.1f;
-        look_z = menu_cam_t * 14.0f + 4.0f;
+        look_z = menu_cam_t * 10.0f + 5.0f;
     } else if (mode_bg == 2) {
-        cam_x = 1.4f + cosf(garage_yaw) * 8.2f;
+        cam_x = cosf(garage_yaw) * 8.4f;
         cam_y = 3.8f;
-        cam_z = sinf(garage_yaw) * 8.2f;
+        cam_z = sinf(garage_yaw) * 8.4f;
         look_x = 0.0f;
         look_y = 1.0f;
         look_z = 0.0f;
@@ -644,19 +677,19 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         cam_x = player.x + sinf(player.heading) * 0.25f;
         cam_y = player.y + 1.65f;
         cam_z = player.z + cosf(player.heading) * 0.25f;
-        look_x = cam_x + sinf(player.heading) * 16.0f;
+        look_x = cam_x + sinf(player.heading) * 18.0f;
         look_y = cam_y - 0.1f;
-        look_z = cam_z + cosf(player.heading) * 16.0f;
+        look_z = cam_z + cosf(player.heading) * 18.0f;
     } else {
-        float dist = (cam_mode == 1) ? 10.8f : 7.8f;
-        float height = (cam_mode == 1) ? 4.8f : 3.5f;
-        float cam_yaw = player.heading + player.drift_angle * 0.35f * sens_scale;
+        float dist = (cam_mode == 1) ? 11.4f : 8.2f;
+        float height = (cam_mode == 1) ? 5.0f : 3.6f;
+        float cam_yaw = player.heading + player.drift_angle * 0.32f * sens_scale;
         cam_x = player.x - sinf(cam_yaw) * dist;
         cam_y = player.y + height;
         cam_z = player.z - cosf(cam_yaw) * dist;
-        look_x = player.x + sinf(player.heading) * 10.0f;
+        look_x = player.x + sinf(player.heading) * 12.0f;
         look_y = player.y + 1.0f;
-        look_z = player.z + cosf(player.heading) * 10.0f;
+        look_z = player.z + cosf(player.heading) * 12.0f;
     }
 
     ScePspFVector3 eye = {cam_x, cam_y, cam_z};
@@ -668,62 +701,69 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGumLoadIdentity();
 
     if (mode_bg == 2) {
-        draw_box_3d(0.0f, -0.35f, 0.0f, 44.0f, 0.20f, 44.0f, 0xFF282D37);
+        draw_box_3d(0.0f, -0.35f, 0.0f, 60.0f, 0.20f, 60.0f, 0xFF282D37);
         draw_car_3d(0.0f, 0.0f, 0.0f, 0.45f, paint_colors[paint_idx], 0, 1, car_model);
         return;
     }
 
-    float ref_z = (mode_bg == 1) ? (menu_cam_t * 14.0f) : player.z;
+    float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        draw_box_3d(0.0f, -0.35f, 0.0f, 300.0f, 0.20f, 300.0f, 0xFF397D3E);
-        draw_box_3d(0.0f, -0.22f, 0.0f, 16.0f, 0.20f, 300.0f, 0xFF2A2D32);
-        draw_box_3d(0.0f, -0.22f, 0.0f, 300.0f, 0.20f, 16.0f, 0xFF2A2D32);
-        draw_box_3d(0.0f, -0.22f, 65.0f, 300.0f, 0.20f, 14.0f, 0xFF2A2D32);
-        draw_box_3d(0.0f, -0.22f,-65.0f, 300.0f, 0.20f, 14.0f, 0xFF2A2D32);
-        draw_box_3d(65.0f, -0.22f, 0.0f, 14.0f, 0.20f, 300.0f, 0xFF2A2D32);
-        draw_box_3d(-65.0f,-0.22f, 0.0f, 14.0f, 0.20f, 300.0f, 0xFF2A2D32);
+        // خريطة مدينة مفتوحة واسعة + جبال + إنارات
+        draw_box_3d(player.x, -0.35f, player.z, 420.0f, 0.20f, 420.0f, 0xFF2E5C34);
+        draw_box_3d(0.0f, -0.22f, 0.0f, 22.0f, 0.20f, 380.0f, 0xFF2A2D32);
+        draw_box_3d(0.0f, -0.22f, 0.0f, 380.0f, 0.20f, 22.0f, 0xFF2A2D32);
+        draw_box_3d(0.0f, -0.22f, 88.0f, 380.0f, 0.20f, 18.0f, 0xFF2A2D32);
+        draw_box_3d(0.0f, -0.22f,-88.0f, 380.0f, 0.20f, 18.0f, 0xFF2A2D32);
+        draw_box_3d(88.0f, -0.22f, 0.0f, 18.0f, 0.20f, 380.0f, 0xFF2A2D32);
+        draw_box_3d(-88.0f,-0.22f, 0.0f, 18.0f, 0.20f, 380.0f, 0xFF2A2D32);
 
-        unsigned int bcol[4] = {0xFF556677, 0xFF665544, 0xFF446655, 0xFF555577};
-        int bi = 0;
-        for (int gx = -1; gx <= 1; gx++) {
-            for (int gz = -1; gz <= 1; gz++) {
-                if (gx == 0 && gz == 0) continue;
-                draw_box_3d(gx * 36.0f, 5.0f, gz * 36.0f, 16.0f, 10.0f, 16.0f, bcol[bi++ % 4]);
-            }
+        float blocks[4][2] = {{-44.0f, -44.0f}, {44.0f, -44.0f}, {-44.0f, 44.0f}, {44.0f, 44.0f}};
+        unsigned int bcol[4] = {0xFF4F5D6B, 0xFF5D4E40, 0xFF3E5A4E, 0xFF4E4E69};
+        for (int b = 0; b < 4; b++) {
+            draw_box_3d(blocks[b][0], 5.5f, blocks[b][1], 22.0f, 11.0f, 22.0f, bcol[b]);
         }
-        for (int t = -5; t <= 5; t++) {
+        for (int t = -6; t <= 6; t++) {
             if (t == 0) continue;
-            draw_tree_3d(t * 16.0f, 12.0f, 1.1f);
-            draw_tree_3d(t * 16.0f, -12.0f, 1.15f);
+            draw_tree_3d(t * 18.0f, 14.0f, 1.1f);
+            draw_tree_3d(t * 18.0f, -14.0f, 1.15f);
+            if (t % 2 == 0) draw_lamp_3d(t * 18.0f, 12.2f, night);
         }
+        draw_mountains_ring(player.x, player.z, night);
     } else {
-        float base_z = floorf(ref_z / 20.0f) * 20.0f;
-        for (int seg = -2; seg < 12; seg++) {
-            float sz = base_z + seg * 20.0f;
-            draw_box_3d(0.0f, -0.45f, sz, 90.0f, 0.16f, 20.0f, in_tunnel ? 0xFF1B1E22 : 0xFF34783A);
+        float base_z = floorf(ref_z / 24.0f) * 24.0f;
+        for (int seg = -5; seg < 16; seg++) {
+            float sz = base_z + seg * 24.0f;
+            draw_box_3d(0.0f, -0.45f, sz, 160.0f, 0.16f, 24.0f, in_tunnel ? 0xFF1A1D22 : 0xFF2E6434);
 
-            draw_box_3d(-2.2f, -0.22f, sz, 9.2f, 0.24f, 20.0f, in_tunnel ? 0xFF202226 : 0xFF2B2E33);
-            draw_box_3d(-4.4f, 0.02f, sz, 0.14f, 0.03f, 7.0f, 0xFFF4F4F4);
-            draw_box_3d( 0.0f, 0.02f, sz, 0.14f, 0.03f, 7.0f, 0xFFF4F4F4);
+            // الطريق الرئيسي (3 مسارات واسعة)
+            draw_box_3d(-2.5f, -0.22f, sz, 12.6f, 0.24f, 24.0f, in_tunnel ? 0xFF202226 : 0xFF2B2E33);
+            draw_box_3d(-4.5f, 0.02f, sz, 0.16f, 0.03f, 8.0f, 0xFFF4F4F4);
+            draw_box_3d(-0.5f, 0.02f, sz, 0.16f, 0.03f, 8.0f, 0xFFF4F4F4);
 
-            draw_box_3d( 4.8f, -0.10f, sz, 3.2f, 0.40f, 20.0f, 0xFF3B8A42);
+            // جزيرة وسطية + أعمدة إنارة
+            draw_box_3d( 6.1f, -0.10f, sz, 3.8f, 0.40f, 24.0f, 0xFF367C3E);
+            if (seg % 2 == 0) draw_lamp_3d(6.1f, sz, night);
 
-            draw_box_3d(12.0f, -0.22f, sz, 9.2f, 0.24f, 20.0f, in_tunnel ? 0xFF202226 : 0xFF2B2E33);
-            draw_box_3d( 9.8f, 0.02f, sz, 0.14f, 0.03f, 7.0f, 0xFFE8C85A);
-            draw_box_3d(14.2f, 0.02f, sz, 0.14f, 0.03f, 7.0f, 0xFFE8C85A);
+            // طريق الرجوع الموازي (3 مسارات)
+            draw_box_3d(14.5f, -0.22f, sz, 12.6f, 0.24f, 24.0f, in_tunnel ? 0xFF202226 : 0xFF2B2E33);
+            draw_box_3d(12.5f, 0.02f, sz, 0.16f, 0.03f, 8.0f, 0xFFE8C85A);
+            draw_box_3d(16.5f, 0.02f, sz, 0.16f, 0.03f, 8.0f, 0xFFE8C85A);
 
             if (!in_tunnel) {
-                draw_tree_3d(-9.2f, sz + 4.0f, 1.05f);
-                draw_tree_3d( 4.8f, sz - 4.0f, 0.90f);
-                draw_tree_3d(18.6f, sz + 3.0f, 1.15f);
+                draw_tree_3d(-11.2f, sz + 5.0f, 1.05f);
+                draw_tree_3d( 6.1f,  sz - 6.0f, 0.85f);
+                draw_tree_3d(22.5f, sz + 4.0f, 1.15f);
             } else if (mode_bg == 0) {
-                draw_box_3d(-7.0f, 2.8f, sz, 0.5f, 5.6f, 20.0f, 0xFF33AACC);
-                draw_box_3d(17.0f, 2.8f, sz, 0.5f, 5.6f, 20.0f, 0xFF33AACC);
+                draw_box_3d(-9.0f, 3.0f, sz, 0.5f, 6.0f, 24.0f, 0xFF33AACC);
+                draw_box_3d(21.0f, 3.0f, sz, 0.5f, 6.0f, 24.0f, 0xFF33AACC);
+                draw_box_3d( 6.0f, 6.0f, sz, 30.5f, 0.5f, 24.0f, 0xFF2A3038);
             }
         }
+        draw_mountains_ring(0.0f, ref_z, night);
+
         if (mode_bg == 0) {
-            for (int i = 0; i < 18; i++) {
-                if (traffic[i].active && fabsf(traffic[i].z - player.z) < 150.0f) {
+            for (int i = 0; i < 12; i++) {
+                if (traffic[i].active && fabsf(traffic[i].z - player.z) < 210.0f) {
                     float yaw = (traffic[i].dir == -1) ? PI : 0.0f;
                     draw_car_3d(traffic[i].x, 0.0f, traffic[i].z, yaw, traffic[i].color, 0, 0, traffic[i].style);
                 }
@@ -735,7 +775,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         int braking = (pad->Buttons & PSP_CTRL_CIRCLE) != 0;
         draw_car_3d(player.x, player.y, player.z, player.heading + player.drift_angle, paint_colors[paint_idx], braking, 1, car_model);
     } else {
-        draw_car_3d(-2.2f, 0.0f, ref_z + 1.5f, 0.0f, paint_colors[paint_idx], 0, 1, car_model);
+        draw_car_3d(-2.5f, 0.0f, ref_z + 2.0f, 0.0f, paint_colors[paint_idx], 0, 1, car_model);
     }
 }
 
@@ -743,57 +783,50 @@ static void render_hud_2d(void) {
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDepthMask(GU_TRUE);
 
-    draw_rect_2d(8, 8, 184, 26, 0xCC12161E);
-    draw_rect_2d(8, 8, 4, 26, 0xFF00EEFF);
+    draw_rect_2d(8, 8, 178, 24, 0xAA10141C);
+    draw_rect_2d(8, 8, 4, 24, 0xFF00EEFF);
     char buf[64];
-    snprintf(buf, sizeof(buf), lang_ar ? "NTQ:%d C:%d" : "PTS:%d C:%d", player.score, player.coins);
-    draw_text_2d(18, 16, 1.7f, 0xFFFFFFFF, buf);
+    snprintf(buf, sizeof(buf), "PTS:%d  C:%d", player.score, player.coins);
+    draw_text_2d(18, 15, 1.55f, 0xFFFFFFFF, buf);
 
-    draw_rect_2d(334, 8, 138, 48, 0xCC12161E);
-    draw_rect_2d(334, 8, 4, 48, 0xFF00AAFF);
-    int kmh = (int)(fabsf(player.speed) * 4.2f);
+    draw_rect_2d(340, 8, 132, 44, 0xAA10141C);
+    draw_rect_2d(340, 8, 4, 44, 0xFF00AAFF);
+    int kmh = (int)(fabsf(player.speed) * 4.0f);
     char gch = (player.gear == -1) ? 'R' : ('0' + player.gear);
     snprintf(buf, sizeof(buf), "%3d [%c]", kmh, gch);
-    draw_text_2d(348, 16, 2.2f, 0xFFFFFFFF, buf);
-    float boost_w = (player.boost_fuel / 100.0f) * 120.0f;
-    draw_rect_2d(344, 45, 120, 6, 0x88222222);
-    draw_rect_2d(344, 45, boost_w, 6, 0xFF00EEFF);
+    draw_text_2d(354, 14, 2.0f, 0xFFFFFFFF, buf);
+    float boost_w = (player.boost_fuel / 100.0f) * 114.0f;
+    draw_rect_2d(350, 41, 114, 5, 0x88222222);
+    draw_rect_2d(350, 41, boost_w, 5, 0xFF00EEFF);
 
     int drifting_active = drift_lock || (fabsf(player.drift_angle) > 0.15f);
-    draw_rect_2d(10, 212, 36, 18, drifting_active ? 0xFF00EEFF : 0x88555A64);
-    draw_text_2d(15, 217, 1.3f, drifting_active ? 0xFF000000 : 0xFFFFFFFF, "DRF");
+    draw_rect_2d(10, 214, 40, 17, drifting_active ? 0xFF00EEFF : 0x883A404A);
+    draw_text_2d(15, 219, 1.25f, drifting_active ? 0xFF000000 : 0xFFFFFFFF, "DRF");
 
-    draw_rect_2d(52, 212, 36, 18, (cam_mode == 2) ? 0xFFFFAA22 : 0x88444952);
-    draw_text_2d(57, 217, 1.3f, 0xFFFFFFFF, "CAM");
+    draw_rect_2d(54, 214, 40, 17, (cam_mode == 2) ? 0xFFFFAA22 : 0x883A404A);
+    draw_text_2d(59, 219, 1.25f, 0xFFFFFFFF, "CAM");
 
-    draw_rect_2d(94, 212, 36, 18, tcs_on ? 0xFF44DD66 : 0xFF3344FF);
-    draw_text_2d(99, 217, 1.3f, 0xFFFFFFFF, "TCS");
+    draw_rect_2d(98, 214, 40, 17, tcs_on ? 0xFF33CC66 : 0x883A404A);
+    draw_text_2d(103, 219, 1.25f, 0xFFFFFFFF, "TCS");
 
-    draw_rect_2d(136, 212, 36, 18, lights_on ? 0xFFCCFFFF : 0x88444952);
-    draw_text_2d(141, 217, 1.3f, 0xFFFFFFFF, "LGT");
+    draw_rect_2d(142, 214, 40, 17, lights_on ? 0xFF99E8FF : 0x883A404A);
+    draw_text_2d(147, 219, 1.25f, lights_on ? 0xFF000000 : 0xFFFFFFFF, "LGT");
 
     if (show_minimap && mode == MODE_RACE) {
-        draw_rect_2d(434, 110, 36, 98, 0xBB0D1118);
+        draw_rect_2d(434, 110, 36, 98, 0xAA0D1118);
         draw_rect_2d(450, 118, 4, 82, 0x77FFFFFF);
-        for (int i = 0; i < 4; i++) {
-            float diff = (traffic[i].z - player.z) / 140.0f;
-            if (diff > -0.5f && diff < 0.5f) {
-                float by = 158.0f - diff * 68.0f;
-                draw_rect_2d(446, by, 12, 4, 0xFF3355FF);
-            }
-        }
         float py = 192.0f - (player.progress * 70.0f);
         draw_rect_2d(444, py, 16, 6, 0xFF00EEFF);
     }
 
-    draw_rect_2d(8, 238, 376, 22, 0xB80E1117);
-    draw_text_2d(14, 245, 1.3f, 0xFFFFFFFF, "<+X:TCS  >+");
-    draw_btn_icon(94, 244, 3, 0xFF00EEFF);
-    draw_text_2d(108, 245, 1.3f, 0xFFFFFFFF, ":CAM  ^+");
-    draw_btn_icon(166, 244, 2, 0xFF00EEFF);
-    draw_text_2d(180, 245, 1.3f, 0xFFFFFFFF, ":DRF  !+");
-    draw_btn_icon(238, 244, 3, 0xFF00EEFF);
-    draw_text_2d(252, 245, 1.3f, 0xFFFFFFFF, ":LGT");
+    draw_rect_2d(8, 238, 390, 21, 0xAA0E1117);
+    draw_text_2d(14, 245, 1.2f, 0xFFFFFFFF, "<+X:TCS  >+");
+    draw_btn_icon(88, 244, 3, 0xFF00EEFF);
+    draw_text_2d(101, 245, 1.2f, 0xFFFFFFFF, ":CAM  ^+");
+    draw_btn_icon(156, 244, 2, 0xFF00EEFF);
+    draw_text_2d(169, 245, 1.2f, 0xFFFFFFFF, ":DRF  !+");
+    draw_btn_icon(224, 244, 3, 0xFF00EEFF);
+    draw_text_2d(237, 245, 1.2f, 0xFFFFFFFF, ":LGT");
 
     sceGuDepthMask(GU_FALSE);
     sceGuEnable(GU_DEPTH_TEST);
@@ -801,27 +834,24 @@ static void render_hud_2d(void) {
 
 static void render_menu(SceCtrlData *pad) {
     render_world_3d(pad, 1);
-    render_hud_2d();
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDepthMask(GU_TRUE);
 
-    draw_rect_2d(10, 18, 198, 186, 0xCC10141C);
-    draw_rect_2d(10, 18, 4, 186, 0xFF00EEFF);
-    draw_text_2d(20, 26, 1.8f, 0xFF00EEFF, lang_ar ? "DRIFT AR" : "DREAM DRIFT");
+    draw_rect_2d(10, 18, 206, 184, 0xB810141C);
+    draw_rect_2d(10, 18, 4, 184, 0xFF00EEFF);
+    draw_text_2d(20, 26, 1.75f, 0xFF00EEFF, "ANGLE DRIFT");
 
-    const char *items_en[5] = {"1. TRAFFIC", "2. RACE", "3. CITY MAP", "4. GARAGE", "5. SETTINGS"};
-    const char *items_ar[5] = {"1. TAREEQ",  "2. SIBAQ", "3. MADINA",   "4. KARAG",  "5. I'DADAT"};
-
+    const char *items[5] = {"1. TRAFFIC", "2. RACE", "3. CITY MAP", "4. GARAGE", "5. SETTINGS"};
     for (int i = 0; i < 5; i++) {
-        float y = 54.0f + i * 28.0f;
-        if (menu_sel == i) draw_rect_2d(18, y - 3, 182, 22, 0xCC00AAFF);
-        draw_text_2d(24, y + 2, 1.65f, 0xFFFFFFFF, lang_ar ? items_ar[i] : items_en[i]);
+        float y = 55.0f + i * 28.0f;
+        if (menu_sel == i) draw_rect_2d(18, y - 3, 190, 22, 0xCC00AAFF);
+        draw_text_2d(24, y + 2, 1.55f, 0xFFFFFFFF, items[i]);
     }
 
     char cbuf[32];
     snprintf(cbuf, sizeof(cbuf), "C:%d", player.coins);
-    draw_rect_2d(398, 12, 72, 24, 0xCC10141C);
-    draw_text_2d(408, 19, 1.7f, 0xFF00EEFF, cbuf);
+    draw_rect_2d(398, 12, 72, 24, 0xB810141C);
+    draw_text_2d(408, 19, 1.6f, 0xFF00EEFF, cbuf);
     sceGuDepthMask(GU_FALSE);
     sceGuEnable(GU_DEPTH_TEST);
 }
@@ -831,34 +861,33 @@ static void render_garage(SceCtrlData *pad) {
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDepthMask(GU_TRUE);
 
-    draw_rect_2d(8, 12, 186, 218, 0xCC10141C);
-    draw_text_2d(16, 18, 1.7f, 0xFF00EEFF, lang_ar ? "KARAG" : "GARAGE");
+    draw_rect_2d(8, 12, 208, 218, 0xB810141C);
+    draw_text_2d(16, 18, 1.65f, 0xFF00EEFF, "GARAGE");
 
-    const char *models[4] = {"STR", "DRF", "TRB", "MSC"};
-    const char *heights[3] = {"LOW", "MID", "HGH"};
-    char line[40];
+    const char *heights[3] = {"LOW", "MID", "HIGH"};
+    char line[48];
 
     for (int i = 0; i < 8; i++) {
         float y = 40.0f + i * 23.0f;
-        if (garage_sel == i) draw_rect_2d(12, y - 2, 178, 19, 0xCC00AAFF);
+        if (garage_sel == i) draw_rect_2d(12, y - 2, 200, 19, 0xCC00AAFF);
 
         if (i == 0) {
-            if (car_owned[car_model]) snprintf(line, sizeof(line), "CAR:%s [OK]", models[car_model]);
-            else snprintf(line, sizeof(line), "BUY:%s %d", models[car_model], car_price[car_model]);
-            draw_text_2d(16, y + 2, 1.35f, 0xFFFFFFFF, line);
+            if (car_owned[car_model]) snprintf(line, sizeof(line), "%s [OK]", car_names[car_model]);
+            else snprintf(line, sizeof(line), "BUY %s %d", car_names[car_model], car_price[car_model]);
+            draw_text_2d(16, y + 2, 1.25f, 0xFFFFFFFF, line);
         }
-        if (i == 1) { draw_text_2d(16, y + 2, 1.45f, 0xFFFFFFFF, "COL:"); draw_rect_2d(58, y, 22, 12, paint_colors[paint_idx]); }
-        if (i == 2) { snprintf(line, sizeof(line), "WNG:%s", spoiler_on ? "ON" : "OFF"); draw_text_2d(16, y + 2, 1.45f, 0xFFFFFFFF, line); }
-        if (i == 3) { snprintf(line, sizeof(line), "HGT:%s", heights[ride_height + 1]); draw_text_2d(16, y + 2, 1.45f, 0xFFFFFFFF, line); }
-        if (i == 4) { draw_text_2d(16, y + 2, 1.35f, 0xFFFFFFFF, "ENG"); draw_bar_2d(58, y + 3, engine_lvl, 5, 0xFF00EEFF); }
-        if (i == 5) { draw_text_2d(16, y + 2, 1.35f, 0xFFFFFFFF, "TRB"); draw_bar_2d(58, y + 3, turbo_lvl,  5, 0xFFFFAA22); }
-        if (i == 6) { draw_text_2d(16, y + 2, 1.35f, 0xFFFFFFFF, "BRK"); draw_bar_2d(58, y + 3, brake_lvl,  5, 0xFF44DD66); }
-        if (i == 7) { draw_text_2d(16, y + 2, 1.35f, 0xFFFFFFFF, "TIR"); draw_bar_2d(58, y + 3, tire_lvl,   5, 0xFF3388FF); }
+        if (i == 1) { draw_text_2d(16, y + 2, 1.35f, 0xFFFFFFFF, "COL:"); draw_rect_2d(60, y, 24, 12, paint_colors[paint_idx]); }
+        if (i == 2) { snprintf(line, sizeof(line), "WING: %s", spoiler_on ? "ON" : "OFF"); draw_text_2d(16, y + 2, 1.35f, 0xFFFFFFFF, line); }
+        if (i == 3) { snprintf(line, sizeof(line), "RIDE: %s", heights[ride_height + 1]); draw_text_2d(16, y + 2, 1.35f, 0xFFFFFFFF, line); }
+        if (i == 4) { draw_text_2d(16, y + 2, 1.25f, 0xFFFFFFFF, "ENG"); draw_bar_2d(60, y + 3, engine_lvl, 5, 0xFF00EEFF); }
+        if (i == 5) { draw_text_2d(16, y + 2, 1.25f, 0xFFFFFFFF, "TRB"); draw_bar_2d(60, y + 3, turbo_lvl,  5, 0xFFFFAA22); }
+        if (i == 6) { draw_text_2d(16, y + 2, 1.25f, 0xFFFFFFFF, "BRK"); draw_bar_2d(60, y + 3, brake_lvl,  5, 0xFF44DD66); }
+        if (i == 7) { draw_text_2d(16, y + 2, 1.25f, 0xFFFFFFFF, "TIR"); draw_bar_2d(60, y + 3, tire_lvl,   5, 0xFF3388FF); }
     }
 
-    snprintf(line, sizeof(line), "C:%d  X:BUY/SET  O:BACK  L/R:ROT", player.coins);
-    draw_rect_2d(8, 238, 464, 24, 0xCC10141C);
-    draw_text_2d(16, 245, 1.5f, 0xFF00EEFF, line);
+    snprintf(line, sizeof(line), "C:%d  X:BUY/SET  O:BACK  L/R:ROTATE", player.coins);
+    draw_rect_2d(8, 238, 464, 24, 0xB810141C);
+    draw_text_2d(16, 245, 1.45f, 0xFF00EEFF, line);
     sceGuDepthMask(GU_FALSE);
     sceGuEnable(GU_DEPTH_TEST);
 }
@@ -868,26 +897,26 @@ static void render_settings(SceCtrlData *pad) {
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDepthMask(GU_TRUE);
 
-    draw_rect_2d(10, 18, 254, 206, 0xD810141C);
-    draw_text_2d(20, 26, 1.8f, 0xFF00EEFF, lang_ar ? "I'DADAT" : "SETTINGS");
+    draw_rect_2d(10, 18, 266, 212, 0xC810141C);
+    draw_text_2d(20, 26, 1.75f, 0xFF00EEFF, "SETTINGS");
 
-    const char *themes[3] = {"DAY", "SUN", "NGT"};
-    char line[32];
+    const char *themes[3] = {"DAY", "SUNSET", "MOUNTAIN"};
+    char line[36];
 
     for (int i = 0; i < 6; i++) {
-        float y = 54.0f + i * 26.0f;
-        if (settings_sel == i) draw_rect_2d(16, y - 3, 242, 21, 0xCC00AAFF);
+        float y = 55.0f + i * 27.0f;
+        if (settings_sel == i) draw_rect_2d(16, y - 3, 254, 21, 0xCC00AAFF);
 
-        if (i == 0) { snprintf(line, sizeof(line), "LANG: %s", lang_ar ? "AR" : "EN"); draw_text_2d(22, y + 3, 1.55f, 0xFFFFFFFF, line); }
-        if (i == 1) { draw_text_2d(22, y + 3, 1.5f, 0xFFFFFFFF, "SND"); draw_bar_2d(78, y + 4, audio_vol, 5, 0xFF00EEFF); }
-        if (i == 2) { draw_text_2d(22, y + 3, 1.5f, 0xFFFFFFFF, "CAM"); draw_bar_2d(78, y + 4, cam_sens, 5, 0xFFFFAA22); }
-        if (i == 3) { draw_text_2d(22, y + 3, 1.5f, 0xFFFFFFFF, "TRF"); draw_bar_2d(78, y + 4, traffic_density, 3, 0xFF44DD66); }
-        if (i == 4) { snprintf(line, sizeof(line), "SKY: %s", themes[road_theme]); draw_text_2d(22, y + 3, 1.55f, 0xFFFFFFFF, line); }
-        if (i == 5) { snprintf(line, sizeof(line), "MAP: %s", show_minimap ? "ON" : "OFF"); draw_text_2d(22, y + 3, 1.55f, 0xFFFFFFFF, line); }
+        if (i == 0) { snprintf(line, sizeof(line), "LIGHTS: %s", lights_on ? "ON" : "OFF"); draw_text_2d(22, y + 3, 1.45f, 0xFFFFFFFF, line); }
+        if (i == 1) { draw_text_2d(22, y + 3, 1.4f, 0xFFFFFFFF, "SOUND"); draw_bar_2d(92, y + 4, audio_vol, 5, 0xFF00EEFF); }
+        if (i == 2) { draw_text_2d(22, y + 3, 1.4f, 0xFFFFFFFF, "CAM");   draw_bar_2d(92, y + 4, cam_sens, 5, 0xFFFFAA22); }
+        if (i == 3) { draw_text_2d(22, y + 3, 1.4f, 0xFFFFFFFF, "TRF");   draw_bar_2d(92, y + 4, traffic_density, 3, 0xFF44DD66); }
+        if (i == 4) { snprintf(line, sizeof(line), "MAP: %s", themes[road_theme]); draw_text_2d(22, y + 3, 1.45f, 0xFFFFFFFF, line); }
+        if (i == 5) { snprintf(line, sizeof(line), "RADAR: %s", show_minimap ? "ON" : "OFF"); draw_text_2d(22, y + 3, 1.45f, 0xFFFFFFFF, line); }
     }
 
-    draw_rect_2d(10, 236, 254, 24, 0xCC10141C);
-    draw_text_2d(18, 243, 1.5f, 0xFF00EEFF, "X:CHANGE   O:BACK");
+    draw_rect_2d(10, 238, 266, 22, 0xB810141C);
+    draw_text_2d(18, 244, 1.45f, 0xFF00EEFF, "X:CHANGE   O:BACK");
     sceGuDepthMask(GU_FALSE);
     sceGuEnable(GU_DEPTH_TEST);
 }
@@ -922,7 +951,7 @@ int main(void) {
     pspAudioSetChannelCallback(0, audio_callback, NULL);
 
     player.coins = 500;
-    player.x = -2.2f;
+    player.x = -2.5f;
 
     SceCtrlData pad, prev;
     memset(&prev, 0, sizeof(prev));
@@ -945,8 +974,8 @@ int main(void) {
 
         if (state == STATE_MENU) {
             menu_cam_t += dt;
-            g_engine_freq = 54.0f;
-            g_engine_amp = 0.06f;
+            g_engine_freq = 52.0f;
+            g_engine_amp = 0.05f;
             g_turbo_whine = 0.0f;
             g_drift_amount = 0.0f;
 
@@ -990,7 +1019,7 @@ int main(void) {
             if (pressed & PSP_CTRL_UP)   settings_sel = (settings_sel + 5) % 6;
             if (pressed & PSP_CTRL_DOWN) settings_sel = (settings_sel + 1) % 6;
             if (pressed & PSP_CTRL_CROSS) {
-                if (settings_sel == 0) lang_ar = !lang_ar;
+                if (settings_sel == 0) lights_on = !lights_on;
                 if (settings_sel == 1) audio_vol = (audio_vol + 1) % 6;
                 if (settings_sel == 2) cam_sens = (cam_sens % 5) + 1;
                 if (settings_sel == 3) traffic_density = (traffic_density % 3) + 1;
@@ -1012,14 +1041,14 @@ int main(void) {
             render_hud_2d();
             sceGuDisable(GU_DEPTH_TEST);
             sceGuDepthMask(GU_TRUE);
-            draw_rect_2d(62, 52, 356, 174, 0xE810141C);
-            draw_text_2d(146, 62, 2.0f, 0xFF00EEFF, "CONTROLS");
-            draw_text_2d(78, 92, 1.65f, 0xFFFFFFFF, "X:GAS   O:BRAKE   L:DRIFT   R:TURBO");
-            draw_text_2d(78, 116, 1.65f, 0xFFFFFFFF, "< + X   : TCS");
-            draw_text_2d(78, 138, 1.65f, 0xFFFFFFFF, "> + /^  : CAMERA");
-            draw_text_2d(78, 160, 1.65f, 0xFFFFFFFF, "^ + []  : DRIFT LOCK");
-            draw_text_2d(78, 182, 1.65f, 0xFFFFFFFF, "! + /^  : LIGHTS");
-            draw_text_2d(78, 204, 1.65f, 0xFF00EEFF, "START:RESUME   SELECT:MENU");
+            draw_rect_2d(62, 52, 356, 174, 0xE610141C);
+            draw_text_2d(146, 62, 1.9f, 0xFF00EEFF, "CONTROLS");
+            draw_text_2d(78, 92, 1.55f, 0xFFFFFFFF, "X:GAS   O:BRAKE   L:DRIFT   R:TURBO");
+            draw_text_2d(78, 116, 1.55f, 0xFFFFFFFF, "< + X   : TCS");
+            draw_text_2d(78, 138, 1.55f, 0xFFFFFFFF, "> + /^  : CAMERA");
+            draw_text_2d(78, 160, 1.55f, 0xFFFFFFFF, "^ + []  : DRIFT LOCK");
+            draw_text_2d(78, 182, 1.55f, 0xFFFFFFFF, "! + /^  : LIGHTS");
+            draw_text_2d(78, 204, 1.55f, 0xFF00EEFF, "START:RESUME   SELECT:MENU");
             sceGuDepthMask(GU_FALSE);
             sceGuEnable(GU_DEPTH_TEST);
             if (pressed & PSP_CTRL_START)  state = STATE_PLAYING;
@@ -1031,11 +1060,11 @@ int main(void) {
             sceGuDisable(GU_DEPTH_TEST);
             sceGuDepthMask(GU_TRUE);
             draw_rect_2d(75, 76, 330, 120, 0xE610141C);
-            draw_text_2d(128, 94, 2.2f, 0xFF00EEFF, "STAGE COMPLETE");
+            draw_text_2d(128, 94, 2.0f, 0xFF00EEFF, "STAGE COMPLETE");
             char out[64];
             snprintf(out, sizeof(out), "PTS:%d  C:%d", player.score, player.coins);
-            draw_text_2d(126, 128, 2.0f, 0xFFFFFFFF, out);
-            draw_text_2d(134, 162, 1.8f, 0xFF00EEFF, "PRESS X FOR MENU");
+            draw_text_2d(126, 128, 1.85f, 0xFFFFFFFF, out);
+            draw_text_2d(134, 162, 1.65f, 0xFF00EEFF, "PRESS X FOR MENU");
             sceGuDepthMask(GU_FALSE);
             sceGuEnable(GU_DEPTH_TEST);
             if (pressed & PSP_CTRL_CROSS) state = STATE_MENU;
