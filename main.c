@@ -28,13 +28,14 @@ typedef struct {
     float mass, grip;
 } CarProfile;
 
+/* سيارات أكبر حجماً (15% زيادة) */
 static const CarProfile car_profiles[6] = {
-    {"S15 COUPE",    0,   4.38f, 1.96f, 1.30f, 0.0f, 44.0f, 1.00f, 1.00f, 1.00f},
-    {"RX DRIFT",     300, 4.25f, 1.98f, 1.25f, 1.2f, 52.0f, 1.18f, 0.95f, 1.10f},
-    {"GTR TURBO",    600, 4.46f, 2.04f, 1.35f, 2.6f, 48.0f, 1.35f, 1.15f, 0.95f},
-    {"V8 GT",        900, 4.58f, 2.10f, 1.30f, 3.8f, 38.0f, 0.85f, 1.25f, 0.90f},
-    {"PICKUP 4X4",  1200, 5.10f, 2.15f, 1.80f, 2.0f, 36.0f, 0.80f, 1.40f, 0.85f},
-    {"CLASSIC 69",  1500, 4.90f, 2.05f, 1.40f, 4.2f, 40.0f, 0.95f, 1.10f, 0.92f}
+    {"S15 COUPE",    0,   5.04f, 2.25f, 1.45f, 0.0f, 44.0f, 1.00f, 1.00f, 1.00f},
+    {"RX DRIFT",     300, 4.89f, 2.28f, 1.40f, 1.5f, 52.0f, 1.18f, 0.95f, 1.10f},
+    {"GTR TURBO",    600, 5.13f, 2.35f, 1.50f, 3.0f, 48.0f, 1.35f, 1.15f, 0.95f},
+    {"V8 GT",        900, 5.27f, 2.42f, 1.45f, 4.5f, 38.0f, 0.85f, 1.25f, 0.90f},
+    {"PICKUP 4X4",  1200, 5.87f, 2.47f, 2.00f, 2.5f, 36.0f, 0.80f, 1.40f, 0.85f},
+    {"CLASSIC 69",  1500, 5.64f, 2.36f, 1.60f, 5.0f, 40.0f, 0.95f, 1.10f, 0.92f}
 };
 #define NUM_CARS 6
 
@@ -56,13 +57,13 @@ static int car_owned[NUM_CARS] = {1,0,0,0,0,0};
 static int car_model = 0, paint_idx = 5, spoiler_on = 1, ride_height = 0;
 static int engine_lvl = 1, turbo_lvl = 1, brake_lvl = 1, tire_lvl = 1;
 static const unsigned int paint_colors[8] = {0xFF3A414E,0xFF2230E8,0xFFE89E1E,0xFF32BC68,0xFF00D6FF,0xFFF2F5F8,0xFFD62F2F,0xFF1A1A1A};
-static int audio_vol = 3, cam_sens = 3, traffic_density = 2, road_theme = 2, show_minimap = 1;
-static Car player; static TrafficCar traffic[14];
+static int audio_vol = 3, cam_sens = 3, traffic_density = 3, road_theme = 2, show_minimap = 1;
+static Car player; static TrafficCar traffic[16];
 static int cam_mode = 0, drift_lock = 0, lights_on = 1, tcs_on = 1;
 static float menu_cam_t = 0.0f, garage_yaw = 0.75f, combo_toast_timer = 0.0f, title_timer = 0.0f;
 static char combo_toast_text[32] = "";
 
-/* AUDIO (SOFT, NON-ANNOYING) */
+/* AUDIO */
 static volatile float g_engine_freq = 44.0f, g_engine_amp = 0.045f, g_turbo_spool = 0.0f, g_drift_amount = 0.0f;
 static float g_phase = 0.0f, g_smooth_freq = 44.0f, g_smooth_amp = 0.045f, g_lp_noise = 0.0f;
 static unsigned int g_rng = 123456789u;
@@ -76,19 +77,12 @@ static void audio_callback(void *buf, unsigned int reqn, void *pdata) {
         g_smooth_freq += (g_engine_freq - g_smooth_freq) * 0.003f;
         g_smooth_amp  += (g_engine_amp  - g_smooth_amp)  * 0.003f;
         g_phase += g_smooth_freq / sr; if (g_phase >= 1.0f) g_phase -= 1.0f;
-
-        /* Pure triangle wave (soft, no harsh harmonics) */
         float tri = 4.0f * fabsf(g_phase - 0.5f) - 1.0f;
         float eng = tri * 0.7f + sinf(g_phase * 2.0f * PI) * 0.3f;
-
-        /* Turbo: very low amplitude noise, heavily filtered */
         float raw = ((float)(fast_rand() & 0xFFFF) / 32768.0f) - 1.0f;
         g_lp_noise += (raw - g_lp_noise) * 0.02f;
         float turbo = g_lp_noise * g_turbo_spool * 0.06f;
-
-        /* Tire screech: band-limited noise, very quiet */
         float screech = g_lp_noise * g_drift_amount * 0.04f;
-
         float s = (eng * g_smooth_amp + turbo + screech) * vol;
         if (s > 0.6f) s = 0.6f; if (s < -0.6f) s = -0.6f;
         short smp = (short)(s * 32767.0f);
@@ -96,7 +90,7 @@ static void audio_callback(void *buf, unsigned int reqn, void *pdata) {
     }
 }
 
-/* FONT */
+/* FONT 5x7 */
 static unsigned char glyph_5x7(char c, int row) {
     if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
     switch (c) {
@@ -149,26 +143,29 @@ static unsigned char glyph_5x7(char c, int row) {
     }
 }
 
-/* 2D DRAW */
+/* 2D DRAW — SMOOTH TEXT (overlapping rects) */
 static void draw_rect_2d(float x, float y, float w, float h, unsigned int color) {
     Vertex2D *v = (Vertex2D *)sceGuGetMemory(2 * sizeof(Vertex2D));
     v[0].color = color; v[0].x = x; v[0].y = y; v[0].z = 0;
     v[1].color = color; v[1].x = x + w; v[1].y = y + h; v[1].z = 0;
     sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 2, 0, v);
 }
+
 static void draw_text_2d(float x, float y, float scale, unsigned int color, const char *txt) {
     float cx = x; unsigned int shadow = 0xAA06080C;
     for (int i = 0; txt[i]; i++) {
         for (int r = 0; r < 7; r++) {
             unsigned char bits = glyph_5x7(txt[i], r);
             for (int col = 0; col < 5; col++) if (bits & (1 << (4 - col))) {
-                draw_rect_2d(cx + col * scale + 1, y + r * scale + 1, scale, scale, shadow);
-                draw_rect_2d(cx + col * scale, y + r * scale, scale, scale, color);
+                /* تداخل +1.1 لجعل الحروف متصلة وناعمة */
+                draw_rect_2d(cx + col * scale + 1, y + r * scale + 1, scale + 1.0f, scale + 1.0f, shadow);
+                draw_rect_2d(cx + col * scale, y + r * scale, scale + 1.0f, scale + 1.0f, color);
             }
         }
-        cx += 5.7f * scale;
+        cx += 5.2f * scale;
     }
 }
+
 static void draw_bar_2d(float x, float y, int level, int max_lvl, unsigned int fill_col) {
     for (int i = 0; i < max_lvl; i++) draw_rect_2d(x + i * 13.0f, y, 11.0f, 6.5f, (i < level) ? fill_col : 0x553A404A);
 }
@@ -233,7 +230,6 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     draw_box_3d(0,0.24f,length_s*0.30f,width_s*0.94f,0.14f,length_s*0.38f,body_col);
     draw_box_3d(0,0.36f,0,width_s*0.80f,0.10f,length_s*0.42f,body_col);
     draw_box_3d(0,0.24f,-length_s*0.34f,width_s*0.92f,0.14f,length_s*0.26f,body_col);
-
     draw_box_3d(0,0.32f,length_s*0.20f,width_s*0.78f,0.16f,0.05f,0xFF101820);
     draw_box_3d(0,0.32f,-length_s*0.24f,width_s*0.78f,0.16f,0.05f,0xFF101820);
     draw_box_3d(width_s*0.41f,0.32f,0,0.03f,0.16f,length_s*0.36f,0xFF101820);
@@ -270,9 +266,9 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
 /* TRAFFIC */
 static void init_traffic(void) {
     float fwd_lanes[3] = {-5.4f, -2.5f, 0.4f}, ret_lanes[3] = {11.6f, 14.5f, 17.4f};
-    int count = (traffic_density == 1) ? 5 : (traffic_density == 3 ? 10 : 7);
+    int count = (traffic_density == 1) ? 7 : (traffic_density == 3 ? 14 : 10);
     unsigned int palette[5] = {0xFF3355FF,0xFF33DD66,0xFFEEAA22,0xFFFF55AA,0xFFDDDDDD};
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < 16; i++) {
         int is_ret = (mode != MODE_OPEN_ROAM && (i % 4 == 3)), lane = i % 3;
         traffic[i].dir = is_ret ? -1 : 1; traffic[i].lane = lane;
         traffic[i].x = is_ret ? ret_lanes[lane] : fwd_lanes[lane];
@@ -312,19 +308,20 @@ static void update_car(SceCtrlData *pad, float dt) {
     if (steer > 1.0f) steer = 1.0f; if (steer < -1.0f) steer = -1.0f;
 
     float mass = car_profiles[car_model].mass, grip = car_profiles[car_model].grip;
-    float max_speed = 24.0f + engine_lvl * 2.4f + car_profiles[car_model].top_speed_bonus;
-    float accel_force = (14.5f + engine_lvl * 1.6f + car_model * 0.7f) / mass;
-    float brake_force = (25.0f + brake_lvl * 3.5f) / mass;
+    /* سرعة قصوى أعلى 20% */
+    float max_speed = 28.5f + engine_lvl * 2.8f + car_profiles[car_model].top_speed_bonus;
+    float accel_force = (16.5f + engine_lvl * 1.8f + car_model * 0.8f) / mass;
+    float brake_force = (28.0f + brake_lvl * 4.0f) / mass;
 
     int boosting = 0;
     if (turbo_btn && player.boost_fuel > 2.0f && player.speed > 3.0f) {
-        boosting = 1; max_speed += 7.5f + turbo_lvl * 1.3f;
-        accel_force += (8.0f + turbo_lvl * 1.3f) / mass;
+        boosting = 1; max_speed += 9.0f + turbo_lvl * 1.6f;
+        accel_force += (9.5f + turbo_lvl * 1.6f) / mass;
         player.boost_fuel -= (21.0f - turbo_lvl * 1.8f) * dt;
         if (player.boost_fuel < 0) player.boost_fuel = 0;
         player.boost_psi = fminf(player.boost_psi + 2.8f * dt, 1.4f + turbo_lvl * 0.25f);
     } else {
-        player.boost_fuel += (12.5f + turbo_lvl * 1.5f) * dt;
+        player.boost_fuel += (14.0f + turbo_lvl * 1.7f) * dt;
         if (player.boost_fuel > 100.0f) player.boost_fuel = 100.0f;
         player.boost_psi = fmaxf(player.boost_psi - 2.4f * dt, 0.0f);
     }
@@ -384,8 +381,8 @@ static void update_car(SceCtrlData *pad, float dt) {
 
     float abs_spd = fabsf(player.speed);
     if (player.speed < -0.5f) { player.gear = -1; player.rpm = 1600.0f + (abs_spd / 8.0f) * 3000.0f; }
-    else { player.gear = 1 + (int)(abs_spd / 6.5f); if (player.gear > 6) player.gear = 6;
-           float ratio = fmodf(abs_spd, 6.5f) / 6.5f; if (accel || boosting) ratio = fminf(ratio + 0.22f, 1.0f);
+    else { player.gear = 1 + (int)(abs_spd / 7.5f); if (player.gear > 6) player.gear = 6;
+           float ratio = fmodf(abs_spd, 7.5f) / 7.5f; if (accel || boosting) ratio = fminf(ratio + 0.22f, 1.0f);
            player.rpm = 1050.0f + ratio * 5200.0f; }
 
     float base_f = car_profiles[car_model].base_freq;
@@ -397,7 +394,7 @@ static void update_car(SceCtrlData *pad, float dt) {
 
     if (mode != MODE_OPEN_ROAM) {
         float fwd_lanes[3] = {-5.4f, -2.5f, 0.4f}, ret_lanes[3] = {11.6f, 14.5f, 17.4f};
-        for (int i = 0; i < 14; i++) {
+        for (int i = 0; i < 16; i++) {
             if (!traffic[i].active) continue;
             traffic[i].z += traffic[i].speed * dt;
             if (traffic[i].dir == 1 && traffic[i].z < player.z - 45.0f) {
@@ -423,7 +420,7 @@ static unsigned int get_sky_color(int in_tunnel) {
     return 0xFF231812;
 }
 
-/* WORLD RENDER — FIXED GROUND EVERYWHERE */
+/* WORLD RENDER — INFINITE GROUND */
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 620.0f) > 550.0f);
     int night = (road_theme == 2) || in_tunnel;
@@ -431,13 +428,13 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     sceGuDisable(GU_TEXTURE_2D); sceGuDisable(GU_LIGHTING); sceGuDisable(GU_CULL_FACE);
     sceGuEnable(GU_DEPTH_TEST); sceGuDepthFunc(GU_LEQUAL); sceGuDepthMask(GU_FALSE);
-    sceGuEnable(GU_FOG); sceGuFog(120.0f, 850.0f, sky_col);
+    sceGuEnable(GU_FOG); sceGuFog(250.0f, 1400.0f, sky_col);
     sceGuClearColor(sky_col); sceGuClearDepth(0xFFFF);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 
     sceGumMatrixMode(GU_PROJECTION); sceGumLoadIdentity();
     float fov = 60.0f + fminf(fabsf(player.speed) * 0.14f, 8.0f);
-    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.3f, 3000.0f);
+    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 1.0f, 8000.0f);
     sceGumMatrixMode(GU_VIEW); sceGumLoadIdentity();
 
     float sens_scale = 0.7f + cam_sens * 0.14f, cam_x, cam_y, cam_z, look_x, look_y, look_z;
@@ -464,24 +461,22 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
     unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
 
-    /* 1) GIANT SAFETY GROUND (always visible everywhere) */
-    draw_ground_tile_3d(0.0f, -0.08f, ref_z, 4000.0f, ground_col);
-
-    /* 2) SMALL OVERLAPPING TILES AROUND PLAYER — FOR ALL MODES */
+    /* INFINITE GROUND PLANE */
     {
-        float px = (mode_bg == 0) ? player.x : 0.0f;
-        float pz = ref_z;
-        const float tile = 32.0f;
-        const int range = 14;
-        for (int gx = -range; gx <= range; gx++) {
-            for (int gz = -range; gz <= range; gz++) {
-                draw_ground_tile_3d(px + gx * tile, 0.0f, pz + gz * tile, tile + 1.5f, ground_col);
-            }
-        }
+        float center_x = (mode_bg == 0) ? player.x : 0.0f;
+        float center_z = ref_z;
+        float S = 3000.0f;
+        Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
+        v[0] = (Vertex3D){ground_col, center_x - S, 0.0f, center_z - S};
+        v[1] = (Vertex3D){ground_col, center_x + S, 0.0f, center_z - S};
+        v[2] = (Vertex3D){ground_col, center_x + S, 0.0f, center_z + S};
+        v[3] = (Vertex3D){ground_col, center_x + S, 0.0f, center_z + S};
+        v[4] = (Vertex3D){ground_col, center_x - S, 0.0f, center_z + S};
+        v[5] = (Vertex3D){ground_col, center_x - S, 0.0f, center_z - S};
+        sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
     }
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        /* City roads + buildings */
         draw_box_3d(0,0.04f,0,26,0.08f,560,0xFF2A2D32);
         draw_box_3d(0,0.04f,0,560,0.08f,26,0xFF2A2D32);
         draw_box_3d(0,0.04f,112,560,0.08f,22,0xFF2A2D32);
@@ -511,7 +506,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
             draw_box_3d(16.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
         }
         if (mode_bg == 0) {
-            for (int i = 0; i < 14; i++) if (traffic[i].active && fabsf(traffic[i].z - player.z) < 220.0f)
+            for (int i = 0; i < 16; i++) if (traffic[i].active && fabsf(traffic[i].z - player.z) < 220.0f)
                 draw_car_3d(traffic[i].x, 0, traffic[i].z, (traffic[i].dir == -1) ? PI : 0.0f, traffic[i].color, 0, 0, traffic[i].style);
         }
     }
@@ -525,28 +520,35 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGuDisable(GU_FOG);
 }
 
-/* HUD */
+/* HUD + ICONS */
+static void draw_icon_button(float x, float y, const char *label, int active) {
+    draw_rect_2d(x, y, 54, 20, active ? 0xFF00AAFF : 0x883A404A);
+    draw_rect_2d(x+1, y+1, 52, 18, active ? 0xFF00EEFF : 0x882A303A);
+    draw_text_2d(x+6, y+6, 1.1f, active ? 0xFF000000 : 0xFFFFFFFF, label);
+}
+
 static void render_hud_2d(void) {
     sceGuDisable(GU_DEPTH_TEST); sceGuDepthMask(GU_TRUE);
     draw_rect_2d(8,8,174,22,0xAA10141C); draw_rect_2d(8,8,4,22,0xFF00EEFF);
     char buf[64]; snprintf(buf, sizeof(buf), "PTS:%d  C:%d", player.score, player.coins);
     draw_text_2d(18,14,1.45f,0xFFFFFFFF,buf);
     int kmh = (int)(fabsf(player.speed) * 4.0f);
-    draw_circular_speedo(436,48,28, fminf(fabsf(player.speed)/42.0f,1.0f), kmh, player.gear);
+    draw_circular_speedo(436,48,28, fminf(fabsf(player.speed)/50.0f,1.0f), kmh, player.gear);
     float boost_w = (player.boost_fuel / 100.0f) * 90.0f;
     draw_rect_2d(391,84,90,5,0x88222222); draw_rect_2d(391,84,boost_w,5,0xFF00EEFF);
     if (combo_toast_timer > 0) { draw_rect_2d(182,12,116,18,0xCC00AAFF); draw_text_2d(190,17,1.25f,0xFFFFFFFF,combo_toast_text); }
     int da = drift_lock || (fabsf(player.slip_angle) > 0.10f);
-    draw_rect_2d(10,214,40,16, da?0xFF00EEFF:0x883A404A); draw_text_2d(15,219,1.2f, da?0xFF000000:0xFFFFFFFF, "DRF");
-    draw_rect_2d(54,214,40,16, (cam_mode==2)?0xFFFFAA22:0x883A404A); draw_text_2d(59,219,1.2f,0xFFFFFFFF, "CAM");
-    draw_rect_2d(98,214,40,16, tcs_on?0xFF33CC66:0x883A404A); draw_text_2d(103,219,1.2f,0xFFFFFFFF, "TCS");
-    draw_rect_2d(142,214,40,16, lights_on?0xFF99E8FF:0x883A404A); draw_text_2d(147,219,1.2f, lights_on?0xFF000000:0xFFFFFFFF, "LGT");
+    draw_icon_button(10,214,"DRF",da);
+    draw_icon_button(66,214,"CAM",cam_mode==2);
+    draw_icon_button(122,214,"TCS",tcs_on);
+    draw_icon_button(178,214,"LGT",lights_on);
     if (show_minimap && mode == MODE_RACE) {
         draw_rect_2d(436,112,34,96,0xAA0D1118); draw_rect_2d(451,120,4,80,0x77FFFFFF);
         draw_rect_2d(445, 192.0f - player.progress * 70.0f, 16, 6, 0xFF00EEFF);
     }
-    draw_rect_2d(8,240,268,18,0xB80E1117);
-    draw_text_2d(13,245,1.05f,0xFFFFFFFF,"L+X:TCS R+^:CAM L+[]:DRF O+^:LGT");
+    /* تعليمات الأزرار مع أيقونات */
+    draw_rect_2d(8,240,270,18,0xB80E1117);
+    draw_text_2d(13,245,1.05f,0xFFFFFFFF,"X:ACCEL  []:BRAKE  L:DRF  R:TURBO  START:PAUSE");
     sceGuDepthMask(GU_FALSE); sceGuEnable(GU_DEPTH_TEST);
 }
 
@@ -627,7 +629,7 @@ static void init_gu(void) {
     sceGuDepthBuffer(zbp, BUF_WIDTH);
     sceGuOffset(2048 - (SCR_WIDTH/2), 2048 - (SCR_HEIGHT/2));
     sceGuViewport(2048, 2048, SCR_WIDTH, SCR_HEIGHT);
-    sceGuDepthRange(0x1000, 0xF000);
+    sceGuDepthRange(0x0000, 0xFFFF);
     sceGuScissor(0, 0, SCR_WIDTH, SCR_HEIGHT); sceGuEnable(GU_SCISSOR_TEST);
     sceGuDepthFunc(GU_LEQUAL); sceGuEnable(GU_DEPTH_TEST); sceGuDepthMask(GU_FALSE);
     sceGuDisable(GU_TEXTURE_2D); sceGuDisable(GU_LIGHTING); sceGuDisable(GU_CULL_FACE);
