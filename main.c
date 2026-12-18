@@ -215,11 +215,7 @@ static void draw_text_2d(float x, float y, float scale, unsigned int color, cons
 
 static void draw_box_3d(float cx, float cy, float cz, float sx, float sy, float sz, unsigned int color) {
     float hx = sx * 0.5f, hy = sy * 0.5f, hz = sz * 0.5f;
-    Vertex3D *v = (Vertex3D *)sceGumDrawArray(
-        GU_TRIANGLES,
-        GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-        36, 0, 0
-    );
+    Vertex3D *v = (Vertex3D *)sceGuGetMemory(36 * sizeof(Vertex3D));
 
     float p[8][3] = {
         {cx - hx, cy - hy, cz + hz}, {cx + hx, cy - hy, cz + hz},
@@ -243,6 +239,12 @@ static void draw_box_3d(float cx, float cy, float cz, float sx, float sy, float 
         v[i].y = p[idx[i]][1];
         v[i].z = p[idx[i]][2];
     }
+
+    sceGumDrawArray(
+        GU_TRIANGLES,
+        GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+        36, 0, v
+    );
 }
 
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player) {
@@ -458,6 +460,7 @@ static void update_car(SceCtrlData *pad, float dt) {
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
+    sceGuDisable(GU_CULL_FACE);
     sceGuEnable(GU_DEPTH_TEST);
     sceGuDepthFunc(GU_LEQUAL);
     sceGuDepthMask(0);
@@ -703,6 +706,7 @@ static void init_gu(void) {
     sceGuDepthMask(0);
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
+    sceGuDisable(GU_CULL_FACE);
     sceGuShadeModel(GU_SMOOTH);
     sceGuFinish();
     sceGuSync(0, 0);
