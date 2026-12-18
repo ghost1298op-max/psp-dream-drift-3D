@@ -99,7 +99,7 @@ static const unsigned int paint_colors[6] = {
 };
 
 // الإعدادات
-static int audio_vol = 2;      // 0..5 (أهدأ افتراضياً)
+static int audio_vol = 2;      // 0..5
 static int cam_sens = 3;       // 1..5
 static int traffic_density = 2;// 1..3
 static int road_theme = 0;     // 0: FOREST, 1: SUNSET, 2: NIGHT
@@ -146,7 +146,6 @@ static void audio_callback(void *buf, unsigned int reqn, void *pdata) {
         float eng = sinf(g_phase_main * 2.0f * PI) * 0.60f +
                     sinf(g_phase_sub * 2.0f * PI) * 0.50f;
 
-        // تيربو ناعم منخفض التردد حتى لا يزعج الأذن
         g_phase_turbo += (520.0f + g_turbo_whine * 420.0f) / sample_rate;
         if (g_phase_turbo >= 1.0f) g_phase_turbo -= 1.0f;
         float turbo = sinf(g_phase_turbo * 2.0f * PI) * (g_turbo_whine * 0.025f);
@@ -207,7 +206,7 @@ static unsigned char glyph_5x7(char c, int row) {
         case '<': { static const unsigned char g[7]={0x02,0x04,0x08,0x10,0x08,0x04,0x02}; return g[row]; }
         case '>': { static const unsigned char g[7]={0x10,0x08,0x04,0x02,0x04,0x08,0x10}; return g[row]; }
         case '^': { static const unsigned char g[7]={0x04,0x0E,0x15,0x04,0x04,0x04,0x04}; return g[row]; }
-        case 'V': { static const unsigned char g[7]={0x04,0x04,0x04,0x04,0x15,0x0E,0x04}; return g[row]; }
+        case '!': { static const unsigned char g[7]={0x04,0x04,0x04,0x04,0x15,0x0E,0x04}; return g[row]; } // سهم للأسفل
         case '[': { static const unsigned char g[7]={0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}; return g[row]; }
         case ']': { static const unsigned char g[7]={0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}; return g[row]; }
         default:  { static const unsigned char g[7]={0x00,0x00,0x00,0x00,0x00,0x00,0x00}; return g[row]; }
@@ -286,12 +285,10 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     float length_s = (style == 3) ? 4.40f : (style == 1 ? 4.05f : 4.20f);
     float width_s  = (style == 3) ? 2.02f : 1.90f;
 
-    // ظل واضح فوق الطريق
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     draw_box_3d(x, 0.06f, z, width_s + 0.2f, 0.04f, length_s + 0.2f, 0x990A0C10);
 
-    // تحويل السيارة بالكامل عبر المصفوفة المحلية
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 pos = {x, y + 0.42f + lift, z};
@@ -299,23 +296,17 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     sceGumTranslate(&pos);
     sceGumRotateXYZ(&rot);
 
-    // هيكل سفلي
     draw_box_3d(0.0f, 0.20f, 0.0f, width_s, 0.42f, length_s, body_col);
-    // غطاء محرك أمامي
     draw_box_3d(0.0f, 0.36f, length_s * 0.26f, width_s * 0.92f, 0.20f, length_s * 0.42f, body_col);
-    // قمرة قيادة
     draw_box_3d(0.0f, 0.56f, -0.22f, width_s * 0.78f, 0.42f, length_s * 0.44f, 0xFF1D242E);
-    // شبك أمامي
     draw_box_3d(0.0f, 0.16f, length_s * 0.51f, width_s * 0.62f, 0.18f, 0.10f, 0xFF12161C);
 
-    // جناح خلفي
     if (!is_player || spoiler_on) {
         draw_box_3d(0.0f, 0.66f, -length_s * 0.46f, width_s * 0.98f, 0.08f, 0.30f, body_col);
         draw_box_3d(-width_s * 0.35f, 0.48f, -length_s * 0.46f, 0.09f, 0.26f, 0.18f, 0xFF14181E);
         draw_box_3d( width_s * 0.35f, 0.48f, -length_s * 0.46f, 0.09f, 0.26f, 0.18f, 0xFF14181E);
     }
 
-    // 4 عجلات
     float wx = width_s * 0.52f;
     float wz = length_s * 0.31f;
     draw_box_3d(-wx, -0.04f,  wz, 0.26f, 0.64f, 0.68f, 0xFF121418);
@@ -323,12 +314,10 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     draw_box_3d(-wx, -0.04f, -wz, 0.26f, 0.64f, 0.68f, 0xFF121418);
     draw_box_3d( wx, -0.04f, -wz, 0.26f, 0.64f, 0.68f, 0xFF121418);
 
-    // أنوار خلفية
     unsigned int tail_col = brake_lights ? 0xFF2222FF : 0xFF000099;
     draw_box_3d(-width_s * 0.34f, 0.24f, -length_s * 0.51f, 0.46f, 0.15f, 0.10f, tail_col);
     draw_box_3d( width_s * 0.34f, 0.24f, -length_s * 0.51f, 0.46f, 0.15f, 0.10f, tail_col);
 
-    // أنوار أمامية
     if (lights_on) {
         draw_box_3d(-width_s * 0.34f, 0.24f,  length_s * 0.51f, 0.44f, 0.14f, 0.10f, 0xFFE8FFFF);
         draw_box_3d( width_s * 0.34f, 0.24f,  length_s * 0.51f, 0.44f, 0.14f, 0.10f, 0xFFE8FFFF);
@@ -524,9 +513,9 @@ static void update_car(SceCtrlData *pad, float dt) {
 
 static unsigned int get_sky_color(int in_tunnel) {
     if (in_tunnel) return 0xFF1A1E24;
-    if (road_theme == 0) return 0xFFE6B46A; // سماء نهارية فاتحة
-    if (road_theme == 2) return 0xFF281610; // ليل
-    return 0xFFCC7A38; // غروب
+    if (road_theme == 0) return 0xFFE6B46A;
+    if (road_theme == 2) return 0xFF281610;
+    return 0xFFCC7A38;
 }
 
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
@@ -554,7 +543,6 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     float cam_x, cam_y, cam_z, look_x, look_y, look_z;
 
     if (mode_bg == 1) {
-        // زاوية جانبية تظهر السيارة بوضوح بجانب القائمة الصغيرة
         cam_x = 4.6f + sinf(menu_cam_t * 0.5f) * 1.2f;
         cam_y = 2.6f;
         cam_z = menu_cam_t * 14.0f - 5.2f;
@@ -562,7 +550,6 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         look_y = 0.9f;
         look_z = menu_cam_t * 14.0f + 4.0f;
     } else if (mode_bg == 2) {
-        // زاوية الكراج لإظهار السيارة يمين اللوحة الجانبية
         cam_x = cosf(garage_yaw) * 6.0f;
         cam_y = 2.2f;
         cam_z = sinf(garage_yaw) * 6.0f;
@@ -620,17 +607,12 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         float base_z = floorf(ref_z / 20.0f) * 20.0f;
         for (int seg = -2; seg < 12; seg++) {
             float sz = base_z + seg * 20.0f;
-            // أرضية عشبية جانبية
             draw_box_3d(0.0f, -0.25f, sz, 60.0f, 0.25f, 20.0f, in_tunnel ? 0xFF1B1E22 : 0xFF34783A);
-            // طريق مسارين
             draw_box_3d(0.0f, -0.14f, sz, 9.2f, 0.30f, 20.0f, in_tunnel ? 0xFF202226 : 0xFF2B2E33);
-            // خط وسط متقطع
             draw_box_3d(0.0f, 0.03f, sz, 0.18f, 0.05f, 7.0f, 0xFFF4F4F4);
-            // حواجز جانبية
             draw_box_3d(-4.8f, 0.42f, sz, 0.35f, 0.84f, 20.0f, 0xFF9AA3AD);
             draw_box_3d( 4.8f, 0.42f, sz, 0.35f, 0.84f, 20.0f, 0xFF9AA3AD);
 
-            // أشجار على الجانبين
             if (!in_tunnel) {
                 draw_tree_3d(-8.5f, sz + 4.0f, 1.0f);
                 draw_tree_3d( 8.5f, sz - 5.0f, 1.15f);
@@ -660,14 +642,12 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 static void render_hud_2d(void) {
     sceGuDisable(GU_DEPTH_TEST);
 
-    // نقاط وعملات
     draw_rect_2d(8, 8, 178, 26, 0xCC12161E);
     draw_rect_2d(8, 8, 4, 26, 0xFF00EEFF);
     char buf[64];
     snprintf(buf, sizeof(buf), "PTS:%d  C:%d", player.score, player.coins);
     draw_text_2d(18, 16, 1.7f, 0xFFFFFFFF, buf);
 
-    // عداد السرعة والتروس والنيترو
     draw_rect_2d(334, 8, 138, 48, 0xCC12161E);
     draw_rect_2d(334, 8, 4, 48, 0xFF00AAFF);
     int kmh = (int)(fabsf(player.speed) * 4.2f);
@@ -678,7 +658,6 @@ static void render_hud_2d(void) {
     draw_rect_2d(344, 45, 120, 6, 0x88222222);
     draw_rect_2d(344, 45, boost_w, 6, 0xFF00EEFF);
 
-    // أيقونات الحالة (التفحيط أصفر عند التفعيل أو الانزلاق)
     int drifting_active = drift_lock || (fabsf(player.drift_angle) > 0.15f);
     draw_rect_2d(10, 212, 36, 18, drifting_active ? 0xFF00EEFF : 0x88555A64);
     draw_text_2d(15, 217, 1.3f, drifting_active ? 0xFF000000 : 0xFFFFFFFF, "DRF");
@@ -692,7 +671,6 @@ static void render_hud_2d(void) {
     draw_rect_2d(136, 212, 36, 18, lights_on ? 0xFFCCFFFF : 0x88444952);
     draw_text_2d(141, 217, 1.3f, 0xFFFFFFFF, "LGT");
 
-    // خريطة مصغرة
     if (show_minimap && mode == MODE_RACE) {
         draw_rect_2d(434, 110, 36, 98, 0xBB0D1118);
         draw_rect_2d(450, 118, 4, 82, 0x77FFFFFF);
@@ -700,9 +678,8 @@ static void render_hud_2d(void) {
         draw_rect_2d(444, py, 16, 6, 0xFF00EEFF);
     }
 
-    // تعليمات واضحة بالأسهم والأزرار
-    draw_rect_2d(8, 238, 336, 22, 0xB80E1117);
-    draw_text_2d(14, 245, 1.35f, 0xFFFFFFFF, "<+X:TCS  >+TRI:CAM  ^+SQR:DRF  V+TRI:LGT");
+    draw_rect_2d(8, 238, 342, 22, 0xB80E1117);
+    draw_text_2d(14, 245, 1.35f, 0xFFFFFFFF, "<+X:TCS  >+TRI:CAM  ^+SQR:DRF  !+TRI:LGT");
 
     sceGuEnable(GU_DEPTH_TEST);
 }
@@ -711,7 +688,6 @@ static void render_menu(SceCtrlData *pad) {
     render_world_3d(pad, 1);
     sceGuDisable(GU_DEPTH_TEST);
 
-    // قائمة جانبية صغيرة تترك السيارة واضحة
     draw_rect_2d(10, 18, 198, 186, 0xCC10141C);
     draw_rect_2d(10, 18, 4, 186, 0xFF00EEFF);
     draw_text_2d(20, 26, 1.8f, 0xFF00EEFF, "DREAM DRIFT");
@@ -741,7 +717,6 @@ static void render_garage(SceCtrlData *pad) {
     render_world_3d(pad, 2);
     sceGuDisable(GU_DEPTH_TEST);
 
-    // لوحة جانبية ضيقة لتظهر السيارة بوضوح
     draw_rect_2d(8, 12, 178, 216, 0xCC10141C);
     draw_text_2d(16, 18, 1.7f, 0xFF00EEFF, "GARAGE");
 
@@ -910,7 +885,7 @@ int main(void) {
             draw_text_2d(78, 116, 1.65f, 0xFFFFFFFF, "< + X   : TCS");
             draw_text_2d(78, 138, 1.65f, 0xFFFFFFFF, "> + TRI : CAMERA");
             draw_text_2d(78, 160, 1.65f, 0xFFFFFFFF, "^ + SQR : DRIFT LOCK");
-            draw_text_2d(78, 182, 1.65f, 0xFFFFFFFF, "V + TRI : LIGHTS");
+            draw_text_2d(78, 182, 1.65f, 0xFFFFFFFF, "! + TRI : LIGHTS");
             draw_text_2d(78, 204, 1.65f, 0xFF00EEFF, "START:RESUME   SELECT:MENU");
             sceGuEnable(GU_DEPTH_TEST);
             if (pressed & PSP_CTRL_START)  state = STATE_PLAYING;
