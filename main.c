@@ -58,8 +58,7 @@ static int engine_lvl = 1, turbo_lvl = 1, brake_lvl = 1, tire_lvl = 1;
 static const unsigned int paint_colors[8] = {0xFF3A414E,0xFF2230E8,0xFFE89E1E,0xFF32BC68,0xFF00D6FF,0xFFF2F5F8,0xFFD62F2F,0xFF1A1A1A};
 static int audio_vol = 3, cam_sens = 3, traffic_density = 3, road_theme = 2, show_minimap = 1;
 
-/* ✅ الخط الافتراضي = BLOCK (0) */
-static int smooth_font = 0;
+static int smooth_font = 0; /* BLOCK افتراضي */
 
 static Car player; static TrafficCar traffic[16];
 static int cam_mode = 0, drift_lock = 0, lights_on = 1, tcs_on = 1;
@@ -154,11 +153,10 @@ static void draw_rect_2d(float x, float y, float w, float h, unsigned int color)
     sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 2, 0, v);
 }
 
-/* ✅ SMOOTH أخف (overlap 0.35 فقط) + BLOCK افتراضي */
 static void draw_text_2d(float x, float y, float scale, unsigned int color, const char *txt) {
     float cx = x; unsigned int shadow = 0xAA06080C;
-    float overlap = smooth_font ? 0.35f : 0.0f;
-    float step    = smooth_font ? 5.35f : 5.7f;
+    float overlap = smooth_font ? 0.25f : 0.0f; /* SMOOTH خفيف جداً */
+    float step    = smooth_font ? 5.45f : 5.7f;
     for (int i = 0; txt[i]; i++) {
         for (int r = 0; r < 7; r++) {
             unsigned char bits = glyph_5x7(txt[i], r);
@@ -202,14 +200,6 @@ static void draw_box_3d(float cx, float cy, float cz, float sx, float sy, float 
     int idx[36] = {0,1,2,2,3,0,5,4,7,7,6,5,4,0,3,3,7,4,1,5,6,6,2,1,3,2,6,6,7,3,4,5,1,1,0,4};
     for (int i = 0; i < 36; i++) { v[i].color = color; v[i].x = p[idx[i]][0]; v[i].y = p[idx[i]][1]; v[i].z = p[idx[i]][2]; }
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 36, 0, v);
-}
-
-static void draw_ground_tile_3d(float cx, float y, float cz, float size, unsigned int color) {
-    float h = size * 0.5f;
-    Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
-    v[0]=(Vertex3D){color,cx-h,y,cz-h}; v[1]=(Vertex3D){color,cx+h,y,cz-h}; v[2]=(Vertex3D){color,cx+h,y,cz+h};
-    v[3]=(Vertex3D){color,cx+h,y,cz+h}; v[4]=(Vertex3D){color,cx-h,y,cz+h}; v[5]=(Vertex3D){color,cx-h,y,cz-h};
-    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
 static void draw_cylinder_z(float cx, float cy, float cz, float radius, float width, int segs, unsigned int color) {
@@ -427,7 +417,7 @@ static unsigned int get_sky_color(int in_tunnel) {
     return 0xFF231812;
 }
 
-/* ✅ WORLD RENDER — إصلاح نهائي: أرضية 20x20 حول اللاعب + far=4000 + near=0.1 */
+/* ✅ WORLD RENDER — أرضية واحدة ضخمة متمركزة حول الكاميرا */
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 620.0f) > 550.0f);
     int night = (road_theme == 2) || in_tunnel;
@@ -435,13 +425,13 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     sceGuDisable(GU_TEXTURE_2D); sceGuDisable(GU_LIGHTING); sceGuDisable(GU_CULL_FACE);
     sceGuEnable(GU_DEPTH_TEST); sceGuDepthFunc(GU_LEQUAL); sceGuDepthMask(GU_FALSE);
-    sceGuEnable(GU_FOG); sceGuFog(200.0f, 1200.0f, sky_col);
+    sceGuEnable(GU_FOG); sceGuFog(300.0f, 1800.0f, sky_col);
     sceGuClearColor(sky_col); sceGuClearDepth(0xFFFF);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 
     sceGumMatrixMode(GU_PROJECTION); sceGumLoadIdentity();
     float fov = 60.0f + fminf(fabsf(player.speed) * 0.14f, 8.0f);
-    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 4000.0f);
+    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 1.0f, 9000.0f);
     sceGumMatrixMode(GU_VIEW); sceGumLoadIdentity();
 
     float sens_scale = 0.7f + cam_sens * 0.14f, cam_x, cam_y, cam_z, look_x, look_y, look_z;
@@ -460,7 +450,13 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGumMatrixMode(GU_MODEL); sceGumLoadIdentity();
 
     if (mode_bg == 2) {
-        draw_ground_tile_3d(0, 0, 0, 500.0f, 0xFF282D37);
+        /* Garage ground */
+        Vertex3D *gv = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
+        float S = 1000.0f;
+        unsigned int gc = 0xFF282D37;
+        gv[0]=(Vertex3D){gc,-S,0,-S}; gv[1]=(Vertex3D){gc,S,0,-S}; gv[2]=(Vertex3D){gc,S,0,S};
+        gv[3]=(Vertex3D){gc,S,0,S}; gv[4]=(Vertex3D){gc,-S,0,S}; gv[5]=(Vertex3D){gc,-S,0,-S};
+        sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, gv);
         draw_car_3d(0, 0, 0, 0.45f, paint_colors[paint_idx], 0, 1, car_model);
         sceGuDisable(GU_FOG); return;
     }
@@ -468,20 +464,20 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
     unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
 
-    /* =====================================================
-       ✅ الحل الجديد: مربعات أرض صغيرة 20x20 حول اللاعب
-       (لا تُقص أبداً لأنها صغيرة + متداخلة + قريبة)
-       ===================================================== */
+    /* ============================================================
+       ✅ أرضية واحدة ضخمة (10000x10000) متمركزة حول الكاميرا
+       ============================================================ */
     {
-        float px = (mode_bg == 0) ? player.x : 0.0f;
-        float pz = ref_z;
-        const float tile = 20.0f;
-        const int range = 25;   /* 51x51 مربع = 1020 متراً حول اللاعب */
-        for (int gx = -range; gx <= range; gx++) {
-            for (int gz = -range; gz <= range; gz++) {
-                draw_ground_tile_3d(px + gx * tile, 0.0f, pz + gz * tile, tile + 0.5f, ground_col);
-            }
-        }
+        float gx = cam_x, gz = cam_z;
+        float S = 5000.0f;
+        Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
+        v[0] = (Vertex3D){ground_col, gx - S, -0.05f, gz - S};
+        v[1] = (Vertex3D){ground_col, gx + S, -0.05f, gz - S};
+        v[2] = (Vertex3D){ground_col, gx + S, -0.05f, gz + S};
+        v[3] = (Vertex3D){ground_col, gx + S, -0.05f, gz + S};
+        v[4] = (Vertex3D){ground_col, gx - S, -0.05f, gz + S};
+        v[5] = (Vertex3D){ground_col, gx - S, -0.05f, gz - S};
+        sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
     }
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
@@ -535,7 +531,6 @@ static void draw_icon_button(float x, float y, const char *label, int active) {
     draw_text_2d(x+6, y+6, 1.1f, active ? 0xFF000000 : 0xFFFFFFFF, label);
 }
 
-/* ✅ أيقونة تعليمات صغيرة */
 static void draw_hint_icon(float x, float y, const char *key, const char *action) {
     draw_rect_2d(x, y, 18, 14, 0xFF222831);
     draw_rect_2d(x+1, y+1, 16, 12, 0xFF3A4452);
@@ -562,7 +557,6 @@ static void render_hud_2d(void) {
         draw_rect_2d(436,112,34,96,0xAA0D1118); draw_rect_2d(451,120,4,80,0x77FFFFFF);
         draw_rect_2d(445, 192.0f - player.progress * 70.0f, 16, 6, 0xFF00EEFF);
     }
-    /* ✅ شريط تعليمات بأيقونات */
     draw_rect_2d(8,240,300,18,0xB80E1117);
     draw_hint_icon(12, 242, "X", "ACCEL");
     draw_hint_icon(72, 242, "[]", "BRAKE");
