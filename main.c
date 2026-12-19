@@ -59,7 +59,8 @@ typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 #include "sportscar_mesh.h"
 #include "policecar_mesh.h"
 
-static unsigned int __attribute__((aligned(16))) dlist[1048576];
+/* ✅ dlist أكبر (2MB) ليتسع للخريطة + 5 سيارات */
+static unsigned int __attribute__((aligned(16))) dlist[2097152];
 static void *fbp0 = (void *)0x00000000, *fbp1 = (void *)0x00088000, *zbp = (void *)0x00110000;
 
 static GameState state = STATE_TITLE; static GameMode mode = MODE_TRAFFIC;
@@ -289,9 +290,10 @@ static void draw_car_mesh(float x, float y, float z, float yaw, unsigned int tin
         for (int i = 0; i < cnt; i++) {
             const Vertex3D *src = &verts[start + i];
             v[i].color = tint;
-            v[i].x = src->x;
-            v[i].y = src->y;
-            v[i].z = src->z;
+            /* ✅ تحجيم السيارة (0.3) لتصبح 4.8 متر */
+            v[i].x = src->x * 0.3f;
+            v[i].y = src->y * 0.3f;
+            v[i].z = src->z * 0.3f;
         }
         sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, cnt, 0, v);
     }
@@ -299,10 +301,9 @@ static void draw_car_mesh(float x, float y, float z, float yaw, unsigned int tin
 }
 
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
-    int mesh_style = style % 5; /* 0=Car, 1=SUV, 2=Taxi, 3=Sports, 4=Police */
+    int mesh_style = style % 5;
     draw_car_mesh(x, y - 0.3f, z, yaw, body_col, mesh_style);
 
-    /* ظل */
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 pos = {x, y - 0.48f, z};
@@ -322,9 +323,9 @@ static void init_traffic(void) {
             traffic[i].z = player.z + 20.0f + i * 15.0f;
             traffic[i].speed = 20.0f + i * 2.0f;
             traffic[i].color = palette[i % 5];
-            traffic[i].style = (i % 5); /* 5 styles */
+            traffic[i].style = (i % 5);
         } else if (mode == MODE_OPEN_ROAM) {
-            traffic[i].active = 0; /* لا سيارات في المدينة */
+            traffic[i].active = 0;
         } else {
             int is_ret = (i % 4 == 3); int lane = i % 3;
             traffic[i].dir = is_ret ? -1 : 1; traffic[i].lane = lane;
@@ -513,7 +514,6 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     }
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        /* ✅ المدينة 3D (city_map.h) */
         draw_city_map(0.0f, 0.0f, 0.0f, 1.0f, 0xFFFFFFFF);
     } else {
         unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
