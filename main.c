@@ -1,6 +1,6 @@
 /* ============================================================
    Dream Drift 3D - النسخة النهائية
-   dlist 3MB + ألوان أصلية + 5 سيارات + خريطة + أرضية + تصادم
+   indices + dlist 5MB + ظل صحيح + فيزياء محسّنة
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -58,8 +58,8 @@ typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 #include "sportscar_mesh.h"
 #include "policecar_mesh.h"
 
-/* ✅ dlist 3MB ليتسع لكل شيء */
-static unsigned int __attribute__((aligned(16))) dlist[3145728];
+/* ✅ dlist 5MB */
+static unsigned int __attribute__((aligned(16))) dlist[5242880];
 static void *fbp0 = (void *)0x00000000, *fbp1 = (void *)0x00088000, *zbp = (void *)0x00110000;
 
 static GameState state = STATE_TITLE; static GameMode mode = MODE_TRAFFIC;
@@ -237,7 +237,7 @@ static void draw_ground_plane(float center_x, float center_z, float size, unsign
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
-/* ✅ رسم خريطة المدينة بدفعات */
+/* ✅ رسم خريطة المدينة بدفعات (بدون indices — city_map.h لا يحتوي indices) */
 static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
     if (CITY_MAP_VERT_COUNT <= 0) return;
     sceGumMatrixMode(GU_MODEL);
@@ -262,17 +262,19 @@ static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
     sceGumLoadIdentity();
 }
 
-/* ✅ رسم سيارة بألوانها الأصلية (من glTF) */
+/* ✅ رسم سيارة مع indices + ألوان أصلية + تحجيم 0.3f */
 static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
     const Vertex3D *verts = car_mesh_verts;
-    int count = CAR_MESH_VERT_COUNT;
+    const unsigned short *indices = car_mesh_indices;
+    int vcount = CAR_MESH_VERT_COUNT;
+    int icount = CAR_MESH_TRI_COUNT * 3;
 
-    if (style == 1) { verts = suv_mesh_verts; count = SUV_MESH_VERT_COUNT; }
-    else if (style == 2) { verts = taxi_mesh_verts; count = TAXI_MESH_VERT_COUNT; }
-    else if (style == 3) { verts = sportscar_mesh_verts; count = SPORTSCAR_MESH_VERT_COUNT; }
-    else if (style == 4) { verts = policecar_mesh_verts; count = POLICECAR_MESH_VERT_COUNT; }
+    if (style == 1) { verts = suv_mesh_verts; indices = suv_mesh_indices; vcount = SUV_MESH_VERT_COUNT; icount = SUV_MESH_TRI_COUNT * 3; }
+    else if (style == 2) { verts = taxi_mesh_verts; indices = taxi_mesh_indices; vcount = TAXI_MESH_VERT_COUNT; icount = TAXI_MESH_TRI_COUNT * 3; }
+    else if (style == 3) { verts = sportscar_mesh_verts; indices = sportscar_mesh_indices; vcount = SPORTSCAR_MESH_VERT_COUNT; icount = SPORTSCAR_MESH_TRI_COUNT * 3; }
+    else if (style == 4) { verts = policecar_mesh_verts; indices = policecar_mesh_indices; vcount = POLICECAR_MESH_VERT_COUNT; icount = POLICECAR_MESH_TRI_COUNT * 3; }
 
-    if (count <= 0) return;
+    if (icount <= 0) return;
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
@@ -281,33 +283,37 @@ static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
     sceGumTranslate(&pos);
     sceGumRotateXYZ(&rot);
 
-    const int batch = 1500;
-    for (int start = 0; start < count; start += batch) {
-        int cnt = count - start;
-        if (cnt > batch) cnt = batch;
-        Vertex3D *v = (Vertex3D *)sceGuGetMemory(cnt * sizeof(Vertex3D));
-        for (int i = 0; i < cnt; i++) {
-            const Vertex3D *src = &verts[start + i];
-            v[i].color = src->color;   /* ✅ اللون الأصلي من glTF */
-            v[i].x = src->x * 0.3f;    /* تحجيم */
-            v[i].y = src->y * 0.3f;
-            v[i].z = src->z * 0.3f;
-        }
-        sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, cnt, 0, v);
+    /* ✅ نرسم الرؤوس مرة واحدة */
+    Vertex3D *v = (Vertex3D *)sceGuGetMemory(vcount * sizeof(Vertex3D));
+    for (int i = 0; i < vcount; i++) {
+        v[i].color = verts[i].color;
+        v[i].x = verts[i].x * 0.3f;
+        v[i].y = verts[i].y * 0.3f;
+        v[i].z = verts[i].z * 0.3f;
     }
+
+    /* ✅ نستخدم indices مع GU_INDEX_16BIT */
+    unsigned short *idx_buf = (unsigned short *)sceGuGetMemory(icount * sizeof(unsigned short));
+    for (int i = 0; i < icount; i++) idx_buf[i] = indices[i];
+
+    sceGuDrawArray(GU_TRIANGLES,
+                   GU_COLOR_8888 | GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                   icount, idx_buf, v);
+
     sceGumLoadIdentity();
 }
 
+/* ✅ الظل يتبع السيارة */
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
     int mesh_style = style % 5;
-    draw_car_mesh(x, y - 0.3f, z, yaw, mesh_style);
+    draw_car_mesh(x, y, z, yaw, mesh_style);
 
-    /* ظل */
+    /* ظل ثابت تحت السيارة */
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
-    ScePspFVector3 pos = {x, y - 0.48f, z};
+    ScePspFVector3 pos = {x, 0.05f, z};
     sceGumTranslate(&pos);
-    draw_box_3d(0, 0, 0, 2.5f, 0.02f, 4.5f, 0xFF0A0C10);
+    draw_box_3d(0, 0, 0, 2.2f, 0.02f, 4.0f, 0xFF0A0C10);
     sceGumLoadIdentity();
 }
 
@@ -354,6 +360,7 @@ static void handle_combos(SceCtrlData *pad, SceCtrlData *prev) {
     if ((pad->Buttons & PSP_CTRL_LTRIGGER) && (p & PSP_CTRL_CROSS)) { tcs_on = !tcs_on; trigger_toast(tcs_on ? "TCS ON" : "TCS OFF"); }
 }
 
+/* ✅ فيزياء محسّنة: تسارع أبطأ، توقف أقوى، انعطاف أكثر واقعية */
 static void update_car(SceCtrlData *pad, float dt) {
     int l_combo_held = (pad->Buttons & PSP_CTRL_LTRIGGER) && (pad->Buttons & (PSP_CTRL_CROSS | PSP_CTRL_SQUARE));
     int accel = ((pad->Buttons & PSP_CTRL_CROSS) != 0) && !l_combo_held;
@@ -369,14 +376,14 @@ static void update_car(SceCtrlData *pad, float dt) {
     if (steer < -1.0f) steer = -1.0f;
 
     float mass = car_profiles[car_model].mass, grip = car_profiles[car_model].grip;
-    float max_speed = 28.5f + engine_lvl * 2.8f + car_profiles[car_model].top_speed_bonus;
-    float accel_force = (16.5f + engine_lvl * 1.8f + car_model * 0.8f) / mass;
-    float brake_force = (28.0f + brake_lvl * 4.0f) / mass;
+    float max_speed = 22.0f + engine_lvl * 2.2f + car_profiles[car_model].top_speed_bonus;
+    float accel_force = (10.0f + engine_lvl * 1.4f + car_model * 0.6f) / mass;
+    float brake_force = (30.0f + brake_lvl * 4.5f) / mass;
 
     int boosting = 0;
     if (turbo_btn && player.boost_fuel > 2.0f && player.speed > 3.0f) {
-        boosting = 1; max_speed += 9.0f + turbo_lvl * 1.6f;
-        accel_force += (9.5f + turbo_lvl * 1.6f) / mass;
+        boosting = 1; max_speed += 7.0f + turbo_lvl * 1.3f;
+        accel_force += (7.5f + turbo_lvl * 1.3f) / mass;
         player.boost_fuel -= (21.0f - turbo_lvl * 1.8f) * dt;
         if (player.boost_fuel < 0) player.boost_fuel = 0;
         player.boost_psi = fminf(player.boost_psi + 2.8f * dt, 1.4f + turbo_lvl * 0.25f);
@@ -388,29 +395,29 @@ static void update_car(SceCtrlData *pad, float dt) {
 
     if (accel) player.speed += accel_force * dt;
     else if (brake) { if (player.speed > 0.6f) player.speed -= brake_force * dt; else { player.speed -= 9.5f * dt; if (player.speed < -8.0f) player.speed = -8.0f; } }
-    else { player.speed *= powf(0.55f, dt); if (fabsf(player.speed) < 0.1f) player.speed = 0.0f; }
+    else { player.speed *= powf(0.45f, dt); if (fabsf(player.speed) < 0.1f) player.speed = 0.0f; }
     if (player.speed > max_speed) player.speed = max_speed;
 
     int drifting_now = drift_btn || drift_lock;
     float speed_ratio = fminf(fabsf(player.speed) / max_speed, 1.0f);
-    float turn_rate = (1.8f - speed_ratio * 0.9f) * (drifting_now ? 1.4f : 1.0f);
-    float speed_factor = fminf(fabsf(player.speed) / 6.0f, 1.0f);
+    float turn_rate = (1.6f - speed_ratio * 0.8f) * (drifting_now ? 1.4f : 1.0f);
+    float speed_factor = fminf(fabsf(player.speed) / 5.0f, 1.0f);
     float dir_sign = (player.speed >= -0.2f) ? 1.0f : -1.0f;
     float grip_factor = 1.0f + tire_lvl * 0.06f;
     float turn_rate_mod = turn_rate * (tcs_on ? 1.0f : 1.15f) * grip_factor;
 
     float target_yaw = steer * turn_rate_mod * speed_factor * dir_sign;
-    player.yaw_rate += (target_yaw - player.yaw_rate) * fminf(8.0f * dt, 1.0f);
+    player.yaw_rate += (target_yaw - player.yaw_rate) * fminf(6.0f * dt, 1.0f);
     player.heading += player.yaw_rate * dt;
 
     float slip_target = 0.0f;
-    if (drifting_now && fabsf(player.speed) > 5.0f) slip_target = steer * 0.30f;
-    else if (!tcs_on && fabsf(player.speed) > 8.0f) slip_target = steer * 0.12f;
-    player.slip_angle += (slip_target - player.slip_angle) * fminf(6.0f * dt * grip, 1.0f);
+    if (drifting_now && fabsf(player.speed) > 5.0f) slip_target = steer * 0.25f;
+    else if (!tcs_on && fabsf(player.speed) > 8.0f) slip_target = steer * 0.10f;
+    player.slip_angle += (slip_target - player.slip_angle) * fminf(5.0f * dt * grip, 1.0f);
 
-    float move_heading = player.heading - player.slip_angle * 0.5f;
+    float move_heading = player.heading - player.slip_angle * 0.4f;
     float target_vx = sinf(move_heading) * player.speed, target_vz = cosf(move_heading) * player.speed;
-    float inertia = 6.0f * (1.0f - grip * 0.2f);
+    float inertia = 4.0f * (1.0f - grip * 0.2f);
     player.vx += (target_vx - player.vx) * fminf(inertia * dt, 1.0f);
     player.vz += (target_vz - player.vz) * fminf(inertia * dt, 1.0f);
 
@@ -434,8 +441,8 @@ static void update_car(SceCtrlData *pad, float dt) {
 
     float abs_spd = fabsf(player.speed);
     if (player.speed < -0.5f) { player.gear = -1; player.rpm = 1600.0f + (abs_spd / 8.0f) * 3000.0f; }
-    else { player.gear = 1 + (int)(abs_spd / 7.5f); if (player.gear > 6) player.gear = 6;
-           float ratio = fmodf(abs_spd, 7.5f) / 7.5f; if (accel || boosting) ratio = fminf(ratio + 0.22f, 1.0f);
+    else { player.gear = 1 + (int)(abs_spd / 7.0f); if (player.gear > 6) player.gear = 6;
+           float ratio = fmodf(abs_spd, 7.0f) / 7.0f; if (accel || boosting) ratio = fminf(ratio + 0.22f, 1.0f);
            player.rpm = 1050.0f + ratio * 5200.0f; }
 
     float base_f = car_profiles[car_model].base_freq;
