@@ -1,5 +1,6 @@
 /* ============================================================
    Dream Drift 3D - مع سيارة 3D حقيقية (car_mesh.h)
+   النسخة النهائية - ترتيب صحيح للدوال
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -50,7 +51,7 @@ typedef struct { float x, z, speed; int lane, is_bot, active, style, dir; unsign
 typedef struct { unsigned int color; float x, y, z; } Vertex3D;
 typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 
-/* ✅ تعريف Vertex3D قبل تضمين car_mesh.h */
+/* ✅ يجب أن يكون هذا بعد تعريف Vertex3D */
 #include "car_mesh.h"
 
 static unsigned int __attribute__((aligned(16))) dlist[1048576];
@@ -91,7 +92,8 @@ static void audio_callback(void *buf, unsigned int reqn, void *pdata) {
         float turbo = g_lp_noise * g_turbo_spool * 0.06f;
         float screech = g_lp_noise * g_drift_amount * 0.04f;
         float s = (eng * g_smooth_amp + turbo + screech) * vol;
-        if (s > 0.6f) s = 0.6f; if (s < -0.6f) s = -0.6f;
+        if (s > 0.6f) s = 0.6f;
+        if (s < -0.6f) s = -0.6f;
         short smp = (short)(s * 32767.0f);
         out[i*2] = smp; out[i*2+1] = smp;
     }
@@ -204,17 +206,17 @@ static void draw_box_3d(float cx, float cy, float cz, float sx, float sy, float 
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 36, 0, v);
 }
 
-static void draw_cylinder_z(float cx, float cy, float cz, float radius, float width, int segs, unsigned int color) {
-    int tris = segs * 2; Vertex3D *v = (Vertex3D *)sceGuGetMemory(tris * 3 * sizeof(Vertex3D));
-    float hw = width * 0.5f; int k = 0;
-    for (int i = 0; i < segs; i++) {
-        float a0 = (float)i / segs * 2.0f * PI, a1 = (float)(i + 1) / segs * 2.0f * PI;
-        float y0 = cy + sinf(a0) * radius, z0 = cz + cosf(a0) * radius;
-        float y1 = cy + sinf(a1) * radius, z1 = cz + cosf(a1) * radius;
-        v[k++]=(Vertex3D){color,cx-hw,y0,z0}; v[k++]=(Vertex3D){color,cx+hw,y0,z0}; v[k++]=(Vertex3D){color,cx+hw,y1,z1};
-        v[k++]=(Vertex3D){color,cx+hw,y1,z1}; v[k++]=(Vertex3D){color,cx-hw,y1,z1}; v[k++]=(Vertex3D){color,cx-hw,y0,z0};
-    }
-    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, tris * 3, 0, v);
+/* ✅ تعريف draw_ground_plane قبل استخدامه */
+static void draw_ground_plane(float center_x, float center_z, float size, unsigned int color) {
+    float S = size * 0.5f;
+    Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
+    v[0] = (Vertex3D){color, center_x - S, -0.05f, center_z - S};
+    v[1] = (Vertex3D){color, center_x + S, -0.05f, center_z - S};
+    v[2] = (Vertex3D){color, center_x + S, -0.05f, center_z + S};
+    v[3] = (Vertex3D){color, center_x + S, -0.05f, center_z + S};
+    v[4] = (Vertex3D){color, center_x - S, -0.05f, center_z + S};
+    v[5] = (Vertex3D){color, center_x - S, -0.05f, center_z - S};
+    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
 /* ✅ رسم السيارة الحقيقية من car_mesh.h */
@@ -246,12 +248,8 @@ static void draw_car_mesh(float x, float y, float z, float yaw, unsigned int tin
     sceGumLoadIdentity();
 }
 
-/* ✅ استبدال draw_car_3d لاستخدام المجسم الحقيقي */
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
-    /* رسم السيارة الحقيقية مع تلوينها */
     draw_car_mesh(x, y - 0.3f, z, yaw, body_col);
-
-    /* ظل بسيط تحت السيارة */
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 pos = {x, y - 0.48f, z};
@@ -260,6 +258,7 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     sceGumLoadIdentity();
 }
 
+/* ✅ draw_city_map_simple بعد draw_ground_plane */
 static void draw_city_map_simple(float player_x, float player_z) {
     draw_ground_plane(player_x, player_z, 400.0f, 0xFF2E6434);
 
@@ -300,18 +299,6 @@ static void draw_city_map_simple(float player_x, float player_z) {
             }
         }
     }
-}
-
-static void draw_ground_plane(float center_x, float center_z, float size, unsigned int color) {
-    float S = size * 0.5f;
-    Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
-    v[0] = (Vertex3D){color, center_x - S, -0.05f, center_z - S};
-    v[1] = (Vertex3D){color, center_x + S, -0.05f, center_z - S};
-    v[2] = (Vertex3D){color, center_x + S, -0.05f, center_z + S};
-    v[3] = (Vertex3D){color, center_x + S, -0.05f, center_z + S};
-    v[4] = (Vertex3D){color, center_x - S, -0.05f, center_z + S};
-    v[5] = (Vertex3D){color, center_x - S, -0.05f, center_z - S};
-    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
 static void init_traffic(void) {
@@ -371,7 +358,8 @@ static void update_car(SceCtrlData *pad, float dt) {
     if (fabsf(ana_x) > 0.14f) steer = -ana_x;
     if (pad->Buttons & PSP_CTRL_LEFT) steer += 1.0f;
     if (pad->Buttons & PSP_CTRL_RIGHT) steer -= 1.0f;
-    if (steer > 1.0f) steer = 1.0f; if (steer < -1.0f) steer = -1.0f;
+    if (steer > 1.0f) steer = 1.0f;
+    if (steer < -1.0f) steer = -1.0f;
 
     float mass = car_profiles[car_model].mass, grip = car_profiles[car_model].grip;
     float max_speed = 28.5f + engine_lvl * 2.8f + car_profiles[car_model].top_speed_bonus;
@@ -422,8 +410,10 @@ static void update_car(SceCtrlData *pad, float dt) {
     float next_x = player.x + player.vx * dt, next_z = player.z + player.vz * dt;
 
     if (mode == MODE_OPEN_ROAM) {
-        if (next_x < -140) next_x = -140; if (next_x > 140) next_x = 140;
-        if (next_z < -140) next_z = -140; if (next_z > 140) next_z = 140;
+        if (next_x < -140) next_x = -140;
+        if (next_x > 140) next_x = 140;
+        if (next_z < -140) next_z = -140;
+        if (next_z > 140) next_z = 140;
     } else {
         if (next_x < -8.2f) { next_x = -8.2f; player.speed *= 0.90f; }
         if (next_x >  3.2f) { next_x =  3.2f; player.speed *= 0.90f; }
@@ -535,7 +525,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
             draw_box_3d(-2.5f,0.06f,sz,12.6f,0.12f,24, in_tunnel?0xFF202226:0xFF2B2E33);
             draw_box_3d(-4.5f,0.14f,sz,0.16f,0.03f,8,0xFFF4F4F4);
             draw_box_3d(-0.5f,0.14f,sz,0.16f,0.03f,8,0xFFF4F4F4);
-            draw_box_3d(6.1f,0.18f,sz,3.8f,0.36f,24,0xFF367C3E);
+            draw_box_3d(6.1f,0.18f,sz,3.8f,0.36f,24, 0xFF367C3E);
             draw_box_3d(14.5f,0.06f,sz,12.6f,0.12f,24, in_tunnel?0xFF202226:0xFF2B2E33);
             draw_box_3d(12.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
             draw_box_3d(16.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
@@ -669,7 +659,8 @@ int main(void) {
     while (1) {
         unsigned int now_tick = sceKernelGetSystemTimeLow();
         float dt = (float)(now_tick - last_tick) / 1000000.0f; last_tick = now_tick;
-        if (dt > 0.05f) dt = 0.05f; if (dt <= 0.0001f) dt = 0.016f;
+        if (dt > 0.05f) dt = 0.05f;
+        if (dt <= 0.0001f) dt = 0.016f;
         if (combo_toast_timer > 0) combo_toast_timer -= dt;
         sceCtrlReadBufferPositive(&pad, 1);
         unsigned int pressed = pad.Buttons & ~prev.Buttons;
