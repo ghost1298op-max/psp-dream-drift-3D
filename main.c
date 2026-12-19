@@ -425,13 +425,13 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     sceGuDisable(GU_TEXTURE_2D); sceGuDisable(GU_LIGHTING); sceGuDisable(GU_CULL_FACE);
     sceGuEnable(GU_DEPTH_TEST); sceGuDepthFunc(GU_LEQUAL); sceGuDepthMask(GU_FALSE);
-    sceGuEnable(GU_FOG); sceGuFog(300.0f, 1800.0f, sky_col);
+    sceGuEnable(GU_FOG); sceGuFog(1000.0f, 15000.0f, sky_col);
     sceGuClearColor(sky_col); sceGuClearDepth(0xFFFF);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 
     sceGumMatrixMode(GU_PROJECTION); sceGumLoadIdentity();
     float fov = 60.0f + fminf(fabsf(player.speed) * 0.14f, 8.0f);
-    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 1.0f, 9000.0f);
+    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.5f, 50000.0f);
     sceGumMatrixMode(GU_VIEW); sceGumLoadIdentity();
 
     float sens_scale = 0.7f + cam_sens * 0.14f, cam_x, cam_y, cam_z, look_x, look_y, look_z;
@@ -469,7 +469,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
        ============================================================ */
     {
         float gx = cam_x, gz = cam_z;
-        float S = 5000.0f;
+        float S = 50000.0f;
         Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
         v[0] = (Vertex3D){ground_col, gx - S, -0.05f, gz - S};
         v[1] = (Vertex3D){ground_col, gx + S, -0.05f, gz - S};
