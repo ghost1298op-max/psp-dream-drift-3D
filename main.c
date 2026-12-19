@@ -1,5 +1,5 @@
 /* ============================================================
-   Dream Drift 3D - النسخة النهائية الكاملة
+   Dream Drift 3D - النسخة النهائية المصححة
    indices + dlist 2MB + ألوان أصلية + أرضية خريطة + تصادم مباني/سياج
    ============================================================ */
 #include <pspkernel.h>
@@ -121,9 +121,12 @@ static void init_city_collision_bounds(void) {
         float x = city_map_verts[i].x * CITY_MAP_SCALE;
         float y = city_map_verts[i].y * CITY_MAP_SCALE;
         float z = city_map_verts[i].z * CITY_MAP_SCALE;
-        if (x < min_x) min_x = x; if (x > max_x) max_x = x;
-        if (y < min_y) min_y = y; if (y > max_y) max_y = y;
-        if (z < min_z) min_z = z; if (z > max_z) max_z = z;
+        if (x < min_x) min_x = x;
+        if (x > max_x) max_x = x;
+        if (y < min_y) min_y = y;
+        if (y > max_y) max_y = y;
+        if (z < min_z) min_z = z;
+        if (z > max_z) max_z = z;
     }
 
     city_min_x = min_x; city_max_x = max_x;
@@ -476,14 +479,14 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     /* ظل يتبع السيارة ومرفوع قليلاً لتفادي z-fighting */
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-    sceGuMatrixMode(GU_MODEL);
+    sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 spos = {x, y_adj + 0.03f, z};
     ScePspFVector3 srot = {0.0f, yaw, 0.0f};
     sceGumTranslate(&spos);
     sceGumRotateXYZ(&srot);
     draw_box_3d(0, 0, 0, 2.2f, 0.02f, 4.0f, 0x800A0C10);
-    sceGuLoadIdentity();
+    sceGumLoadIdentity();
     sceGuDisable(GU_BLEND);
 }
 
