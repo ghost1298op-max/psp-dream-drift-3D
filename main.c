@@ -1,6 +1,6 @@
 /* ============================================================
    Dream Drift 3D - النسخة النهائية
-   خريطة 3D + 5 سيارات 3D + أرضية مضمونة + تصادم
+   dlist 3MB + ألوان أصلية + 5 سيارات + خريطة + أرضية + تصادم
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -51,7 +51,6 @@ typedef struct { float x, z, speed; int lane, is_bot, active, style, dir; unsign
 typedef struct { unsigned int color; float x, y, z; } Vertex3D;
 typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 
-/* ✅ تضمين جميع المجسمات (بعد تعريف Vertex3D) */
 #include "city_map.h"
 #include "car_mesh.h"
 #include "suv_mesh.h"
@@ -59,8 +58,8 @@ typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 #include "sportscar_mesh.h"
 #include "policecar_mesh.h"
 
-/* ✅ dlist أكبر (2MB) ليتسع للخريطة + 5 سيارات */
-static unsigned int __attribute__((aligned(16))) dlist[2097152];
+/* ✅ dlist 3MB ليتسع لكل شيء */
+static unsigned int __attribute__((aligned(16))) dlist[3145728];
 static void *fbp0 = (void *)0x00000000, *fbp1 = (void *)0x00088000, *zbp = (void *)0x00110000;
 
 static GameState state = STATE_TITLE; static GameMode mode = MODE_TRAFFIC;
@@ -238,8 +237,8 @@ static void draw_ground_plane(float center_x, float center_z, float size, unsign
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
-/* ✅ رسم خريطة المدينة بدفعات (من city_map.h) */
-static void draw_city_map(float off_x, float off_y, float off_z, float scale, unsigned int tint) {
+/* ✅ رسم خريطة المدينة بدفعات */
+static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
     if (CITY_MAP_VERT_COUNT <= 0) return;
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
@@ -253,7 +252,7 @@ static void draw_city_map(float off_x, float off_y, float off_z, float scale, un
         Vertex3D *v = (Vertex3D *)sceGuGetMemory(count * sizeof(Vertex3D));
         for (int i = 0; i < count; i++) {
             const Vertex3D *src = &city_map_verts[start + i];
-            v[i].color = (src->color == 0xFF5A626A) ? tint : src->color;
+            v[i].color = src->color;
             v[i].x = src->x * scale;
             v[i].y = src->y * scale;
             v[i].z = src->z * scale;
@@ -263,8 +262,8 @@ static void draw_city_map(float off_x, float off_y, float off_z, float scale, un
     sceGumLoadIdentity();
 }
 
-/* ✅ رسم سيارة من مجسم (بدفعات) مع اختيار المجسم حسب style */
-static void draw_car_mesh(float x, float y, float z, float yaw, unsigned int tint, int style) {
+/* ✅ رسم سيارة بألوانها الأصلية (من glTF) */
+static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
     const Vertex3D *verts = car_mesh_verts;
     int count = CAR_MESH_VERT_COUNT;
 
@@ -289,9 +288,8 @@ static void draw_car_mesh(float x, float y, float z, float yaw, unsigned int tin
         Vertex3D *v = (Vertex3D *)sceGuGetMemory(cnt * sizeof(Vertex3D));
         for (int i = 0; i < cnt; i++) {
             const Vertex3D *src = &verts[start + i];
-            v[i].color = tint;
-            /* ✅ تحجيم السيارة (0.3) لتصبح 4.8 متر */
-            v[i].x = src->x * 0.3f;
+            v[i].color = src->color;   /* ✅ اللون الأصلي من glTF */
+            v[i].x = src->x * 0.3f;    /* تحجيم */
             v[i].y = src->y * 0.3f;
             v[i].z = src->z * 0.3f;
         }
@@ -302,8 +300,9 @@ static void draw_car_mesh(float x, float y, float z, float yaw, unsigned int tin
 
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
     int mesh_style = style % 5;
-    draw_car_mesh(x, y - 0.3f, z, yaw, body_col, mesh_style);
+    draw_car_mesh(x, y - 0.3f, z, yaw, mesh_style);
 
+    /* ظل */
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 pos = {x, y - 0.48f, z};
@@ -509,12 +508,12 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     if (mode_bg == 2) {
         draw_ground_grid(0, 0, 16.0f, 3, 0xFF282D37);
-        draw_car_3d(0, 0, 0, 0.45f, paint_colors[paint_idx], 0, 1, car_model);
+        draw_car_3d(0, 0, 0, 0.45f, 0xFFFFFFFF, 0, 1, car_model);
         sceGuDisable(GU_FOG); return;
     }
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        draw_city_map(0.0f, 0.0f, 0.0f, 1.0f, 0xFFFFFFFF);
+        draw_city_map(0.0f, 0.0f, 0.0f, 1.0f);
     } else {
         unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
         draw_ground_grid(cam_x, cam_z, 32.0f, 8, ground_col);
@@ -541,10 +540,10 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
                 draw_car_3d(traffic[i].x, 0, traffic[i].z, (traffic[i].dir == -1) ? PI : 0.0f, traffic[i].color, 0, 0, traffic[i].style);
         }
         int braking = (pad->Buttons & PSP_CTRL_SQUARE) != 0;
-        draw_car_3d(player.x, player.y, player.z, player.heading + player.slip_angle, paint_colors[paint_idx], braking, 1, car_model);
+        draw_car_3d(player.x, player.y, player.z, player.heading + player.slip_angle, 0xFFFFFFFF, braking, 1, car_model);
     } else {
         float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
-        draw_car_3d(-2.5f, 0, ref_z + 2.0f, 0.0f, paint_colors[paint_idx], 0, 1, car_model);
+        draw_car_3d(-2.5f, 0, ref_z + 2.0f, 0.0f, 0xFFFFFFFF, 0, 1, car_model);
     }
     sceGuDisable(GU_FOG);
 }
