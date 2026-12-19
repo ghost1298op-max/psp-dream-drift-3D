@@ -1,5 +1,6 @@
 /* ============================================================
    Dream Drift 3D - لعبة سباق سيارات لجهاز PSP
+   النسخة النهائية - بدون city_map.h
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -215,43 +216,67 @@ static void draw_cylinder_z(float cx, float cy, float cz, float radius, float wi
 }
 
 /* ============================================================
-   خريطة مدينة 3D بسيطة (بدون city_map.h المشوه)
-   شبكة طرق + مبانٍ منظمة
+   ✅ الأرضية المضمونة (مثلثان ضخمان، لا تختفي أبداً)
    ============================================================ */
-static void draw_city_map_simple(float off_x, float off_z, float player_x, float player_z) {
-    /* أرضية المدينة (عشب) */
-    draw_box_3d(player_x + off_x, -0.1f, player_z + off_z, 400.0f, 0.2f, 400.0f, 0xFF2E6434);
+static void draw_ground_plane(float center_x, float center_z, float size, unsigned int color) {
+    float S = size * 0.5f;
+    Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
+    v[0] = (Vertex3D){color, center_x - S, -0.05f, center_z - S};
+    v[1] = (Vertex3D){color, center_x + S, -0.05f, center_z - S};
+    v[2] = (Vertex3D){color, center_x + S, -0.05f, center_z + S};
+    v[3] = (Vertex3D){color, center_x + S, -0.05f, center_z + S};
+    v[4] = (Vertex3D){color, center_x - S, -0.05f, center_z + S};
+    v[5] = (Vertex3D){color, center_x - S, -0.05f, center_z - S};
+    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
+}
 
-    /* شبكة طرق: 4 طرق أفقية + 4 عمودية */
+/* ============================================================
+   ✅ خريطة المدينة 3D (شبكة + مبانٍ بأحجام مختلفة + أشجار)
+   ============================================================ */
+static void draw_city_map_simple(float player_x, float player_z) {
+    /* أرضية المدينة (عشب) - مضمونة */
+    draw_ground_plane(player_x, player_z, 400.0f, 0xFF2E6434);
+
+    /* شبكة الطرق: 4 أفقية + 4 عمودية */
     for (int i = -3; i <= 3; i++) {
-        /* طرق أفقية (على طول X) */
-        draw_box_3d(player_x + off_x, 0.02f, player_z + off_z + i * 40.0f,
-                    400.0f, 0.06f, 12.0f, 0xFF2B2E33);
-        /* طرق عمودية (على طول Z) */
-        draw_box_3d(player_x + off_x + i * 40.0f, 0.02f, player_z + off_z,
-                    12.0f, 0.06f, 400.0f, 0xFF2B2E33);
+        draw_box_3d(player_x, 0.02f, player_z + i * 40.0f, 380.0f, 0.06f, 12.0f, 0xFF2B2E33);
+        draw_box_3d(player_x + i * 40.0f, 0.02f, player_z, 12.0f, 0.06f, 380.0f, 0xFF2B2E33);
     }
 
-    /* خطوط بيضاء في منتصف الطرق */
+    /* خطوط بيضاء متقطعة */
     for (int i = -3; i <= 3; i++) {
-        for (int j = -10; j <= 10; j++) {
+        for (int j = -18; j <= 18; j++) {
             if (j % 2 == 0) {
-                draw_box_3d(player_x + off_x + j * 20.0f, 0.06f, player_z + off_z + i * 40.0f,
-                            10.0f, 0.02f, 0.4f, 0xFFF4F4F4);
-                draw_box_3d(player_x + off_x + i * 40.0f, 0.06f, player_z + off_z + j * 20.0f,
-                            0.4f, 0.02f, 10.0f, 0xFFF4F4F4);
+                draw_box_3d(player_x + j * 10.0f, 0.06f, player_z + i * 40.0f, 4.0f, 0.02f, 0.3f, 0xFFF4F4F4);
+                draw_box_3d(player_x + i * 40.0f, 0.06f, player_z + j * 10.0f, 0.3f, 0.02f, 4.0f, 0xFFF4F4F4);
             }
         }
     }
 
-    /* مباني: مربعات في الزوايا بين الطرق */
-    unsigned int bcol[4] = {0xFF4F5D6B, 0xFF5D4E40, 0xFF3E5A4E, 0xFF4E4E69};
+    /* مبانٍ بأحجام مختلفة (ليست مربعات متساوية) */
+    unsigned int bcol[5] = {0xFF4F5D6B, 0xFF5D4E40, 0xFF3E5A4E, 0xFF4E4E69, 0xFF6B5D4F};
     for (int i = -3; i <= 2; i++) {
         for (int j = -3; j <= 2; j++) {
-            float bx = player_x + off_x + (i * 40.0f + 20.0f);
-            float bz = player_z + off_z + (j * 40.0f + 20.0f);
-            float bh = 8.0f + ((i + j + 10) % 5) * 2.0f;
-            draw_box_3d(bx, bh * 0.5f, bz, 22.0f, bh, 22.0f, bcol[(i + j + 8) % 4]);
+            float bx = player_x + (i * 40.0f + 20.0f);
+            float bz = player_z + (j * 40.0f + 20.0f);
+            float bh = 6.0f + ((i + j + 6) % 5) * 3.0f;   /* ارتفاع 6-18 متر */
+            float bw = 16.0f + ((i * 3 + j) % 4) * 2.0f;   /* عرض 16-22 متر */
+            float bd = 16.0f + ((j * 2 + i) % 3) * 2.0f;   /* عمق 16-20 متر */
+            draw_box_3d(bx, bh * 0.5f, bz, bw, bh, bd, bcol[(i + j + 8) % 5]);
+            /* سطح المبنى (لون مختلف) */
+            draw_box_3d(bx, bh + 0.05f, bz, bw * 0.95f, 0.1f, bd * 0.95f, bcol[(i + j + 9) % 5]);
+        }
+    }
+
+    /* أشجار صغيرة (مكعب أخضر على جذع) */
+    for (int i = -3; i <= 3; i++) {
+        for (int j = -3; j <= 3; j++) {
+            if ((i + j) % 2 == 0) {
+                float tx = player_x + i * 40.0f + 10.0f;
+                float tz = player_z + j * 40.0f + 10.0f;
+                draw_box_3d(tx, 1.0f, tz, 0.6f, 2.0f, 0.6f, 0xFF5D3A1E);  /* جذع */
+                draw_box_3d(tx, 3.0f, tz, 4.0f, 3.0f, 4.0f, 0xFF2E8C3A);   /* أوراق */
+            }
         }
     }
 }
@@ -305,7 +330,7 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
 }
 
 /* ============================================================
-   تهيئة البوتات (مع أعداء في السباق)
+   ✅ تهيئة البوتات (مع أعداء في السباق + مرور متحرك في المدينة)
    ============================================================ */
 static void init_traffic(void) {
     float fwd_lanes[3] = {-5.4f, -2.5f, 0.4f}, ret_lanes[3] = {11.6f, 14.5f, 17.4f};
@@ -313,41 +338,37 @@ static void init_traffic(void) {
     unsigned int palette[5] = {0xFF3355FF,0xFF33DD66,0xFFEEAA22,0xFFFF55AA,0xFFDDDDDD};
     for (int i = 0; i < 16; i++) {
         if (mode == MODE_RACE && i < 4) {
-            /* 4 أعداء في السباق */
-            traffic[i].is_bot = 1;
-            traffic[i].active = 1;
-            traffic[i].dir = 1;
-            traffic[i].lane = i % 3;
-            traffic[i].x = fwd_lanes[i % 3];
+            traffic[i].is_bot = 1; traffic[i].active = 1; traffic[i].dir = 1;
+            traffic[i].lane = i % 3; traffic[i].x = fwd_lanes[i % 3];
             traffic[i].z = player.z + 20.0f + i * 15.0f;
             traffic[i].speed = 20.0f + i * 2.0f;
-            traffic[i].color = palette[i % 5];
-            traffic[i].style = i % NUM_CARS;
+            traffic[i].color = palette[i % 5]; traffic[i].style = i % NUM_CARS;
+        } else if (mode == MODE_OPEN_ROAM) {
+            /* سيارات مدينة تتحرك في الطرق */
+            traffic[i].is_bot = 0; traffic[i].active = 1;
+            int lane = i % 4;
+            traffic[i].dir = (i % 2 == 0) ? 1 : -1;
+            traffic[i].x = (lane - 1.5f) * 40.0f;
+            traffic[i].z = player.z + (i * 45.0f) - 80.0f;
+            traffic[i].speed = (traffic[i].dir == 1) ? 12.0f : -12.0f;
+            traffic[i].color = palette[i % 5]; traffic[i].style = i % NUM_CARS;
         } else {
-            int is_ret = (mode != MODE_OPEN_ROAM && (i % 4 == 3));
-            int lane = i % 3;
-            traffic[i].dir = is_ret ? -1 : 1;
-            traffic[i].lane = lane;
+            int is_ret = (i % 4 == 3); int lane = i % 3;
+            traffic[i].dir = is_ret ? -1 : 1; traffic[i].lane = lane;
             traffic[i].x = is_ret ? ret_lanes[lane] : fwd_lanes[lane];
             traffic[i].z = player.z + (is_ret ? 95.0f : 48.0f) + i * 38.0f;
             traffic[i].is_bot = 0;
             traffic[i].speed = is_ret ? -11.0f : (8.5f + (i % 3) * 1.8f);
-            traffic[i].active = (mode == MODE_OPEN_ROAM || i < count) ? 1 : 0;
-            traffic[i].color = palette[i % 5];
-            traffic[i].style = i % NUM_CARS;
+            traffic[i].active = (i < count) ? 1 : 0;
+            traffic[i].color = palette[i % 5]; traffic[i].style = i % NUM_CARS;
         }
     }
 }
 
 static void reset_player(GameMode selected_mode) {
-    int saved_coins = player.coins;
-    mode = selected_mode;
+    int saved_coins = player.coins; mode = selected_mode;
     memset(&player, 0, sizeof(Car));
-    player.x = -2.5f;
-    player.coins = saved_coins;
-    player.gear = 1;
-    player.rpm = 1000.0f;
-    player.boost_fuel = 100.0f;
+    player.x = -2.5f; player.coins = saved_coins; player.gear = 1; player.rpm = 1000.0f; player.boost_fuel = 100.0f;
     init_traffic();
 }
 
@@ -420,9 +441,10 @@ static void update_car(SceCtrlData *pad, float dt) {
 
     float next_x = player.x + player.vx * dt, next_z = player.z + player.vz * dt;
 
+    /* حدود المدينة (منع الخروج عن الخريطة) */
     if (mode == MODE_OPEN_ROAM) {
-        if (next_x < -190) next_x = -190; if (next_x > 190) next_x = 190;
-        if (next_z < -190) next_z = -190; if (next_z > 190) next_z = 190;
+        if (next_x < -140) next_x = -140; if (next_x > 140) next_x = 140;
+        if (next_z < -140) next_z = -140; if (next_z > 140) next_z = 140;
     } else {
         if (next_x < -8.2f) { next_x = -8.2f; player.speed *= 0.90f; }
         if (next_x >  3.2f) { next_x =  3.2f; player.speed *= 0.90f; }
@@ -468,6 +490,15 @@ static void update_car(SceCtrlData *pad, float dt) {
                 }
             }
         }
+    } else {
+        /* بوتات المدينة تتحرك في الطرق */
+        for (int i = 0; i < 16; i++) {
+            if (!traffic[i].active) continue;
+            traffic[i].z += traffic[i].speed * dt;
+            if (fabsf(traffic[i].z - player.z) > 150.0f) {
+                traffic[i].z = player.z + (traffic[i].dir == 1 ? -80.0f : 80.0f);
+            }
+        }
     }
 }
 
@@ -511,19 +542,20 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     /* الكراج: أرضية + سيارة */
     if (mode_bg == 2) {
-        draw_box_3d(0.0f, -0.1f, 0.0f, 60.0f, 0.2f, 60.0f, 0xFF282D37);
+        draw_ground_plane(0.0f, 0.0f, 60.0f, 0xFF282D37);
         draw_car_3d(0, 0, 0, 0.45f, paint_colors[paint_idx], 0, 1, car_model);
         sceGuDisable(GU_FOG); return;
     }
 
-    /* المدينة: خريطة 3D بسيطة */
+    /* المدينة: خريطة 3D */
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        draw_city_map_simple(0.0f, 0.0f, 0.0f, 0.0f);
+        draw_city_map_simple(0.0f, 0.0f);
     } else {
         unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
-        float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
-        draw_box_3d(cam_x, -0.1f, cam_z, 500.0f, 0.2f, 500.0f, ground_col);
+        /* ✅ أرضية مضمونة باستخدام draw_ground_plane */
+        draw_ground_plane(cam_x, cam_z, 1000.0f, ground_col);
 
+        float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
         float base_z = floorf(ref_z / 24.0f) * 24.0f;
         for (int seg = -12; seg < 16; seg++) {
             float sz = base_z + seg * 24.0f;
@@ -537,6 +569,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         }
     }
 
+    /* البوتات */
     if (mode_bg == 0) {
         for (int i = 0; i < 16; i++) {
             if (!traffic[i].active) continue;
@@ -552,7 +585,6 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGuDisable(GU_FOG);
 }
 
-/* HUD + Icons */
 static void draw_icon_button(float x, float y, const char *label, int active) {
     draw_rect_2d(x, y, 54, 20, active ? 0xFF00AAFF : 0x883A404A);
     draw_rect_2d(x+1, y+1, 52, 18, active ? 0xFF00EEFF : 0x882A303A);
@@ -581,7 +613,6 @@ static void render_hud_2d(void) {
     sceGuDepthMask(GU_FALSE); sceGuEnable(GU_DEPTH_TEST);
 }
 
-/* Title/Menu/Garage/Settings */
 static void render_title(SceCtrlData *pad) {
     render_world_3d(pad,1); sceGuDisable(GU_DEPTH_TEST); sceGuDepthMask(GU_TRUE);
     draw_rect_2d(0,0,SCR_WIDTH,SCR_HEIGHT,0x88000000);
