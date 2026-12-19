@@ -1,6 +1,6 @@
 /* ============================================================
-   Dream Drift 3D - مع سيارة 3D حقيقية (car_mesh.h)
-   النسخة النهائية - ترتيب صحيح للدوال
+   Dream Drift 3D - النسخة النهائية
+   سيارة واحدة (car_mesh.h) + أرضية مضمونة + مدينة منظمة
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -51,7 +51,7 @@ typedef struct { float x, z, speed; int lane, is_bot, active, style, dir; unsign
 typedef struct { unsigned int color; float x, y, z; } Vertex3D;
 typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 
-/* ✅ يجب أن يكون هذا بعد تعريف Vertex3D */
+/* ✅ تعريف Vertex3D ثم تضمين car_mesh.h */
 #include "car_mesh.h"
 
 static unsigned int __attribute__((aligned(16))) dlist[1048576];
@@ -206,20 +206,48 @@ static void draw_box_3d(float cx, float cy, float cz, float sx, float sy, float 
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 36, 0, v);
 }
 
-/* ✅ تعريف draw_ground_plane قبل استخدامه */
+static void draw_cylinder_z(float cx, float cy, float cz, float radius, float width, int segs, unsigned int color) {
+    int tris = segs * 2; Vertex3D *v = (Vertex3D *)sceGuGetMemory(tris * 3 * sizeof(Vertex3D));
+    float hw = width * 0.5f; int k = 0;
+    for (int i = 0; i < segs; i++) {
+        float a0 = (float)i / segs * 2.0f * PI, a1 = (float)(i + 1) / segs * 2.0f * PI;
+        float y0 = cy + sinf(a0) * radius, z0 = cz + cosf(a0) * radius;
+        float y1 = cy + sinf(a1) * radius, z1 = cz + cosf(a1) * radius;
+        v[k++]=(Vertex3D){color,cx-hw,y0,z0}; v[k++]=(Vertex3D){color,cx+hw,y0,z0}; v[k++]=(Vertex3D){color,cx+hw,y1,z1};
+        v[k++]=(Vertex3D){color,cx+hw,y1,z1}; v[k++]=(Vertex3D){color,cx-hw,y1,z1}; v[k++]=(Vertex3D){color,cx-hw,y0,z0};
+    }
+    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, tris * 3, 0, v);
+}
+
+/* ✅ أرضية شبكية صغيرة (مضمونة) */
+static void draw_ground_grid(float center_x, float center_z, float tile, int range, unsigned int color) {
+    for (int gx = -range; gx <= range; gx++) {
+        for (int gz = -range; gz <= range; gz++) {
+            float tx = center_x + gx * tile;
+            float tz = center_z + gz * tile;
+            float h = tile * 0.5f;
+            Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
+            v[0]=(Vertex3D){color,tx-h,0,tz-h}; v[1]=(Vertex3D){color,tx+h,0,tz-h}; v[2]=(Vertex3D){color,tx+h,0,tz+h};
+            v[3]=(Vertex3D){color,tx+h,0,tz+h}; v[4]=(Vertex3D){color,tx-h,0,tz+h}; v[5]=(Vertex3D){color,tx-h,0,tz-h};
+            sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
+        }
+    }
+}
+
+/* ✅ أرضية أمان ضخمة */
 static void draw_ground_plane(float center_x, float center_z, float size, unsigned int color) {
     float S = size * 0.5f;
     Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
-    v[0] = (Vertex3D){color, center_x - S, -0.05f, center_z - S};
-    v[1] = (Vertex3D){color, center_x + S, -0.05f, center_z - S};
-    v[2] = (Vertex3D){color, center_x + S, -0.05f, center_z + S};
-    v[3] = (Vertex3D){color, center_x + S, -0.05f, center_z + S};
-    v[4] = (Vertex3D){color, center_x - S, -0.05f, center_z + S};
-    v[5] = (Vertex3D){color, center_x - S, -0.05f, center_z - S};
+    v[0] = (Vertex3D){color, center_x - S, -0.1f, center_z - S};
+    v[1] = (Vertex3D){color, center_x + S, -0.1f, center_z - S};
+    v[2] = (Vertex3D){color, center_x + S, -0.1f, center_z + S};
+    v[3] = (Vertex3D){color, center_x + S, -0.1f, center_z + S};
+    v[4] = (Vertex3D){color, center_x - S, -0.1f, center_z + S};
+    v[5] = (Vertex3D){color, center_x - S, -0.1f, center_z - S};
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
-/* ✅ رسم السيارة الحقيقية من car_mesh.h */
+/* ✅ رسم السيارة الحقيقية من car_mesh.h (مع دفعات) */
 static void draw_car_mesh(float x, float y, float z, float yaw, unsigned int tint) {
     if (CAR_MESH_VERT_COUNT <= 0) return;
 
@@ -248,8 +276,11 @@ static void draw_car_mesh(float x, float y, float z, float yaw, unsigned int tin
     sceGumLoadIdentity();
 }
 
+/* ✅ استبدال draw_car_3d لاستخدام المجسم الحقيقي */
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
     draw_car_mesh(x, y - 0.3f, z, yaw, body_col);
+
+    /* ظل بسيط */
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 pos = {x, y - 0.48f, z};
@@ -258,15 +289,18 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     sceGumLoadIdentity();
 }
 
-/* ✅ draw_city_map_simple بعد draw_ground_plane */
+/* ✅ خريطة المدينة المنظمة (بدون سيارات متداخلة) */
 static void draw_city_map_simple(float player_x, float player_z) {
-    draw_ground_plane(player_x, player_z, 400.0f, 0xFF2E6434);
+    /* أرضية المدينة (عشب) */
+    draw_ground_grid(player_x, player_z, 32.0f, 5, 0xFF2E6434);
 
+    /* شبكة الطرق: 4 أفقية + 4 عمودية */
     for (int i = -3; i <= 3; i++) {
         draw_box_3d(player_x, 0.02f, player_z + i * 40.0f, 380.0f, 0.06f, 12.0f, 0xFF2B2E33);
         draw_box_3d(player_x + i * 40.0f, 0.02f, player_z, 12.0f, 0.06f, 380.0f, 0xFF2B2E33);
     }
 
+    /* خطوط بيضاء متقطعة */
     for (int i = -3; i <= 3; i++) {
         for (int j = -18; j <= 18; j++) {
             if (j % 2 == 0) {
@@ -276,6 +310,7 @@ static void draw_city_map_simple(float player_x, float player_z) {
         }
     }
 
+    /* مباني بأحجام مختلفة (بعيدة عن الطرق) */
     unsigned int bcol[5] = {0xFF4F5D6B, 0xFF5D4E40, 0xFF3E5A4E, 0xFF4E4E69, 0xFF6B5D4F};
     for (int i = -3; i <= 2; i++) {
         for (int j = -3; j <= 2; j++) {
@@ -289,6 +324,7 @@ static void draw_city_map_simple(float player_x, float player_z) {
         }
     }
 
+    /* أشجار */
     for (int i = -3; i <= 3; i++) {
         for (int j = -3; j <= 3; j++) {
             if ((i + j) % 2 == 0) {
@@ -313,12 +349,8 @@ static void init_traffic(void) {
             traffic[i].speed = 20.0f + i * 2.0f;
             traffic[i].color = palette[i % 5]; traffic[i].style = i % NUM_CARS;
         } else if (mode == MODE_OPEN_ROAM) {
-            traffic[i].is_bot = 0; traffic[i].active = 1;
-            int lane = i % 4; traffic[i].dir = (i % 2 == 0) ? 1 : -1;
-            traffic[i].x = (lane - 1.5f) * 40.0f;
-            traffic[i].z = player.z + (i * 45.0f) - 80.0f;
-            traffic[i].speed = (traffic[i].dir == 1) ? 12.0f : -12.0f;
-            traffic[i].color = palette[i % 5]; traffic[i].style = i % NUM_CARS;
+            /* ✅ لا سيارات في المدينة (لتجنب التداخل مع المباني) */
+            traffic[i].active = 0;
         } else {
             int is_ret = (i % 4 == 3); int lane = i % 3;
             traffic[i].dir = is_ret ? -1 : 1; traffic[i].lane = lane;
@@ -458,13 +490,6 @@ static void update_car(SceCtrlData *pad, float dt) {
                 }
             }
         }
-    } else {
-        for (int i = 0; i < 16; i++) {
-            if (!traffic[i].active) continue;
-            traffic[i].z += traffic[i].speed * dt;
-            if (fabsf(traffic[i].z - player.z) > 150.0f)
-                traffic[i].z = player.z + (traffic[i].dir == 1 ? -80.0f : 80.0f);
-        }
     }
 }
 
@@ -507,7 +532,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGumMatrixMode(GU_MODEL); sceGumLoadIdentity();
 
     if (mode_bg == 2) {
-        draw_ground_plane(0.0f, 0.0f, 60.0f, 0xFF282D37);
+        draw_ground_grid(0, 0, 16.0f, 3, 0xFF282D37);
         draw_car_3d(0, 0, 0, 0.45f, paint_colors[paint_idx], 0, 1, car_model);
         sceGuDisable(GU_FOG); return;
     }
@@ -516,7 +541,9 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         draw_city_map_simple(0.0f, 0.0f);
     } else {
         unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
-        draw_ground_plane(cam_x, cam_z, 1000.0f, ground_col);
+        /* ✅ أرضية مضمونة: شبكة صغيرة + أمان */
+        draw_ground_grid(cam_x, cam_z, 32.0f, 8, ground_col);
+        draw_ground_plane(cam_x, cam_z, 2000.0f, ground_col);
 
         float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
         float base_z = floorf(ref_z / 24.0f) * 24.0f;
