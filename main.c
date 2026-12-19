@@ -1,6 +1,6 @@
 /* ============================================================
-   Dream Drift 3D - النسخة النهائية
-   indices + dlist 5MB + ظل صحيح + فيزياء محسّنة
+   Dream Drift 3D - النسخة المصححة
+   indices + dlist 2MB + ظل صحيح + فيزياء محسّنة
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -21,6 +21,8 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 #define SCR_WIDTH 480
 #define SCR_HEIGHT 272
 #define PI 3.14159265f
+#define DLIST_WORDS 524288u /* 524288 * 4 bytes = 2 MB */
+#define CITY_MAP_SCALE 1.0f /* عدّله إذا كانت إحداثيات city_map.h صغيرة جداً */
 
 typedef enum { STATE_TITLE=0, STATE_MENU, STATE_GARAGE, STATE_SETTINGS, STATE_PLAYING, STATE_PAUSED, STATE_GAMEOVER } GameState;
 typedef enum { MODE_TRAFFIC=0, MODE_RACE, MODE_OPEN_ROAM } GameMode;
@@ -58,11 +60,13 @@ typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 #include "sportscar_mesh.h"
 #include "policecar_mesh.h"
 
-/* ✅ dlist 5MB */
-static unsigned int __attribute__((aligned(16))) dlist[5242880];
+/* ✅ dlist 2MB لتفادي فشل التحميل على PSP */
+static unsigned int __attribute__((aligned(16))) dlist[DLIST_WORDS];
 static void *fbp0 = (void *)0x00000000, *fbp1 = (void *)0x00088000, *zbp = (void *)0x00110000;
 
-static GameState state = STATE_TITLE; static GameMode mode = MODE_TRAFFIC;
+static GameState state = STATE_TITLE;
+static GameState return_state = STATE_MENU;
+static GameMode mode = MODE_TRAFFIC;
 static int menu_sel = 0, garage_sel = 0, settings_sel = 0, pause_sel = 0;
 static int car_owned[NUM_CARS] = {1,0,0,0,0,0};
 static int car_model = 0, paint_idx = 5, spoiler_on = 1, ride_height = 0;
@@ -158,6 +162,7 @@ static unsigned char glyph_5x7(char c, int row) {
 
 static void draw_rect_2d(float x, float y, float w, float h, unsigned int color) {
     Vertex2D *v = (Vertex2D *)sceGuGetMemory(2 * sizeof(Vertex2D));
+    if (!v) return;
     v[0].color = color; v[0].x = x; v[0].y = y; v[0].z = 0;
     v[1].color = color; v[1].x = x + w; v[1].y = y + h; v[1].z = 0;
     sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 2, 0, v);
@@ -204,6 +209,7 @@ static void draw_circular_speedo(float cx, float cy, float radius, float ratio, 
 static void draw_box_3d(float cx, float cy, float cz, float sx, float sy, float sz, unsigned int color) {
     float hx = sx * 0.5f, hy = sy * 0.5f, hz = sz * 0.5f;
     Vertex3D *v = (Vertex3D *)sceGuGetMemory(36 * sizeof(Vertex3D));
+    if (!v) return;
     float p[8][3] = {{cx-hx,cy-hy,cz+hz},{cx+hx,cy-hy,cz+hz},{cx+hx,cy+hy,cz+hz},{cx-hx,cy+hy,cz+hz},
                      {cx-hx,cy-hy,cz-hz},{cx+hx,cy-hy,cz-hz},{cx+hx,cy+hy,cz-hz},{cx-hx,cy+hy,cz-hz}};
     int idx[36] = {0,1,2,2,3,0,5,4,7,7,6,5,4,0,3,3,7,4,1,5,6,6,2,1,3,2,6,6,7,3,4,5,1,1,0,4};
@@ -218,6 +224,7 @@ static void draw_ground_grid(float center_x, float center_z, float tile, int ran
             float tz = center_z + gz * tile;
             float h = tile * 0.5f;
             Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
+            if (!v) return;
             v[0]=(Vertex3D){color,tx-h,0,tz-h}; v[1]=(Vertex3D){color,tx+h,0,tz-h}; v[2]=(Vertex3D){color,tx+h,0,tz+h};
             v[3]=(Vertex3D){color,tx+h,0,tz+h}; v[4]=(Vertex3D){color,tx-h,0,tz+h}; v[5]=(Vertex3D){color,tx-h,0,tz-h};
             sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
@@ -228,6 +235,7 @@ static void draw_ground_grid(float center_x, float center_z, float tile, int ran
 static void draw_ground_plane(float center_x, float center_z, float size, unsigned int color) {
     float S = size * 0.5f;
     Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
+    if (!v) return;
     v[0] = (Vertex3D){color, center_x - S, -0.1f, center_z - S};
     v[1] = (Vertex3D){color, center_x + S, -0.1f, center_z - S};
     v[2] = (Vertex3D){color, center_x + S, -0.1f, center_z + S};
@@ -237,7 +245,6 @@ static void draw_ground_plane(float center_x, float center_z, float size, unsign
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
-/* ✅ رسم خريطة المدينة بدفعات (بدون indices — city_map.h لا يحتوي indices) */
 static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
     if (CITY_MAP_VERT_COUNT <= 0) return;
     sceGumMatrixMode(GU_MODEL);
@@ -250,6 +257,7 @@ static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
         int count = CITY_MAP_VERT_COUNT - start;
         if (count > batch) count = batch;
         Vertex3D *v = (Vertex3D *)sceGuGetMemory(count * sizeof(Vertex3D));
+        if (!v) break;
         for (int i = 0; i < count; i++) {
             const Vertex3D *src = &city_map_verts[start + i];
             v[i].color = src->color;
@@ -262,8 +270,7 @@ static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
     sceGumLoadIdentity();
 }
 
-/* ✅ رسم سيارة مع indices + ألوان أصلية + تحجيم 0.3f */
-static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
+static void draw_car_mesh(float x, float y, float z, float yaw, int style, unsigned int tint, int apply_tint) {
     const Vertex3D *verts = car_mesh_verts;
     const unsigned short *indices = car_mesh_indices;
     int vcount = CAR_MESH_VERT_COUNT;
@@ -274,7 +281,7 @@ static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
     else if (style == 3) { verts = sportscar_mesh_verts; indices = sportscar_mesh_indices; vcount = SPORTSCAR_MESH_VERT_COUNT; icount = SPORTSCAR_MESH_TRI_COUNT * 3; }
     else if (style == 4) { verts = policecar_mesh_verts; indices = policecar_mesh_indices; vcount = POLICECAR_MESH_VERT_COUNT; icount = POLICECAR_MESH_TRI_COUNT * 3; }
 
-    if (icount <= 0) return;
+    if (vcount <= 0 || icount <= 0) return;
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
@@ -283,18 +290,20 @@ static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
     sceGumTranslate(&pos);
     sceGumRotateXYZ(&rot);
 
-    /* ✅ نرسم الرؤوس مرة واحدة */
     Vertex3D *v = (Vertex3D *)sceGuGetMemory(vcount * sizeof(Vertex3D));
+    unsigned short *idx_buf = (unsigned short *)sceGuGetMemory(icount * sizeof(unsigned short));
+    if (!v || !idx_buf) { sceGumLoadIdentity(); return; }
+
     for (int i = 0; i < vcount; i++) {
-        v[i].color = verts[i].color;
+        v[i].color = apply_tint ? tint : verts[i].color;
         v[i].x = verts[i].x * 0.3f;
         v[i].y = verts[i].y * 0.3f;
         v[i].z = verts[i].z * 0.3f;
     }
-
-    /* ✅ نستخدم indices مع GU_INDEX_16BIT */
-    unsigned short *idx_buf = (unsigned short *)sceGuGetMemory(icount * sizeof(unsigned short));
-    for (int i = 0; i < icount; i++) idx_buf[i] = indices[i];
+    for (int i = 0; i < icount; i++) {
+        unsigned short id = indices[i];
+        idx_buf[i] = (id < (unsigned short)vcount) ? id : 0;
+    }
 
     sceGuDrawArray(GU_TRIANGLES,
                    GU_COLOR_8888 | GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
@@ -303,18 +312,38 @@ static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
     sceGumLoadIdentity();
 }
 
-/* ✅ الظل يتبع السيارة */
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
     int mesh_style = style % 5;
-    draw_car_mesh(x, y, z, yaw, mesh_style);
+    float y_adj = y + (is_player ? (ride_height * 0.14f) : 0.0f);
+    unsigned int tint = is_player ? paint_colors[paint_idx % 8] : body_col;
 
-    /* ظل ثابت تحت السيارة */
-    sceGumMatrixMode(GU_MODEL);
+    draw_car_mesh(x, y_adj, z, yaw, mesh_style, tint, is_player ? 1 : 0);
+
+    /* أضواء فرامل خلفية بسيطة للاعب عند الكبح */
+    if (is_player && brake_lights) {
+        sceGumMatrixMode(GU_MODEL);
+        sceGumLoadIdentity();
+        ScePspFVector3 pos = {x, y_adj + 0.65f, z};
+        ScePspFVector3 rot = {0.0f, yaw, 0.0f};
+        sceGumTranslate(&pos);
+        sceGumRotateXYZ(&rot);
+        draw_box_3d(-0.65f, 0.0f, -1.95f, 0.38f, 0.18f, 0.12f, 0xFF2020FF);
+        draw_box_3d( 0.65f, 0.0f, -1.95f, 0.38f, 0.18f, 0.12f, 0xFF2020FF);
+        sceGumLoadIdentity();
+    }
+
+    /* ظل يتبع السيارة ومرفوع قليلاً لتفادي z-fighting */
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    sceGuMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
-    ScePspFVector3 pos = {x, 0.05f, z};
-    sceGumTranslate(&pos);
-    draw_box_3d(0, 0, 0, 2.2f, 0.02f, 4.0f, 0xFF0A0C10);
-    sceGumLoadIdentity();
+    ScePspFVector3 spos = {x, y_adj + 0.03f, z};
+    ScePspFVector3 srot = {0.0f, yaw, 0.0f};
+    sceGumTranslate(&spos);
+    sceGumRotateXYZ(&srot);
+    draw_box_3d(0, 0, 0, 2.2f, 0.02f, 4.0f, 0x800A0C10);
+    sceGuLoadIdentity();
+    sceGuDisable(GU_BLEND);
 }
 
 static void init_traffic(void) {
@@ -360,7 +389,6 @@ static void handle_combos(SceCtrlData *pad, SceCtrlData *prev) {
     if ((pad->Buttons & PSP_CTRL_LTRIGGER) && (p & PSP_CTRL_CROSS)) { tcs_on = !tcs_on; trigger_toast(tcs_on ? "TCS ON" : "TCS OFF"); }
 }
 
-/* ✅ فيزياء محسّنة: تسارع أبطأ، توقف أقوى، انعطاف أكثر واقعية */
 static void update_car(SceCtrlData *pad, float dt) {
     int l_combo_held = (pad->Buttons & PSP_CTRL_LTRIGGER) && (pad->Buttons & (PSP_CTRL_CROSS | PSP_CTRL_SQUARE));
     int accel = ((pad->Buttons & PSP_CTRL_CROSS) != 0) && !l_combo_held;
@@ -520,7 +548,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     }
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        draw_city_map(0.0f, 0.0f, 0.0f, 1.0f);
+        draw_city_map(0.0f, 0.0f, 0.0f, CITY_MAP_SCALE);
     } else {
         unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
         draw_ground_grid(cam_x, cam_z, 32.0f, 8, ground_col);
@@ -687,8 +715,8 @@ int main(void) {
                 if (menu_sel == 0) { reset_player(MODE_TRAFFIC); state = STATE_PLAYING; }
                 if (menu_sel == 1) { reset_player(MODE_RACE); state = STATE_PLAYING; }
                 if (menu_sel == 2) { reset_player(MODE_OPEN_ROAM); state = STATE_PLAYING; }
-                if (menu_sel == 3) state = STATE_GARAGE;
-                if (menu_sel == 4) state = STATE_SETTINGS;
+                if (menu_sel == 3) { return_state = STATE_MENU; state = STATE_GARAGE; }
+                if (menu_sel == 4) { return_state = STATE_MENU; state = STATE_SETTINGS; }
             }
             render_menu(&pad);
         } else if (state == STATE_GARAGE) {
@@ -709,7 +737,7 @@ int main(void) {
                 if (garage_sel == 6 && brake_lvl  < 5 && player.coins >= 100) { player.coins -= 100; brake_lvl++; }
                 if (garage_sel == 7 && tire_lvl   < 5 && player.coins >= 100) { player.coins -= 100; tire_lvl++; }
             }
-            if (pressed & PSP_CTRL_CIRCLE) state = STATE_MENU;
+            if (pressed & PSP_CTRL_CIRCLE) state = return_state;
             render_garage(&pad);
         } else if (state == STATE_SETTINGS) {
             menu_cam_t += dt;
@@ -723,7 +751,7 @@ int main(void) {
                 if (settings_sel == 4) road_theme = (road_theme + 1) % 3;
                 if (settings_sel == 5) smooth_font = !smooth_font;
             }
-            if (pressed & PSP_CTRL_CIRCLE) state = STATE_MENU;
+            if (pressed & PSP_CTRL_CIRCLE) state = return_state;
             render_settings(&pad);
         } else if (state == STATE_PLAYING) {
             handle_combos(&pad, &prev); update_car(&pad, dt);
@@ -742,8 +770,8 @@ int main(void) {
             if (pressed & PSP_CTRL_DOWN) pause_sel = (pause_sel + 1) % 4;
             if (pressed & PSP_CTRL_CROSS) {
                 if (pause_sel == 0) state = STATE_PLAYING;
-                if (pause_sel == 1) state = STATE_GARAGE;
-                if (pause_sel == 2) state = STATE_SETTINGS;
+                if (pause_sel == 1) { return_state = STATE_PAUSED; state = STATE_GARAGE; }
+                if (pause_sel == 2) { return_state = STATE_PAUSED; state = STATE_SETTINGS; }
                 if (pause_sel == 3) state = STATE_MENU;
             }
             if (pressed & PSP_CTRL_START) state = STATE_PLAYING;
