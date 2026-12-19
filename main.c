@@ -10,8 +10,6 @@
 #include <math.h>
 #include <string.h>
 
-#include "city_map.h"
-
 PSP_MODULE_INFO("DreamDrift3D", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 
@@ -46,7 +44,11 @@ typedef struct {
 } Car;
 
 typedef struct { float x, z, speed; int lane, is_bot, active, style, dir; unsigned int color; } TrafficCar;
+typedef struct { unsigned int color; float x, y, z; } Vertex3D;
 typedef struct { unsigned int color; float x, y, z; } Vertex2D;
+
+/* ✅ تعريف Vertex3D يجب أن يكون قبل تضمين city_map.h */
+#include "city_map.h"
 
 static unsigned int __attribute__((aligned(16))) dlist[1048576];
 static void *fbp0 = (void *)0x00000000, *fbp1 = (void *)0x00088000, *zbp = (void *)0x00110000;
@@ -65,10 +67,10 @@ static int cam_mode = 0, drift_lock = 0, lights_on = 1, tcs_on = 1;
 static float menu_cam_t = 0.0f, garage_yaw = 0.75f, combo_toast_timer = 0.0f, title_timer = 0.0f;
 static char combo_toast_text[32] = "";
 
+/* AUDIO */
 static volatile float g_engine_freq = 44.0f, g_engine_amp = 0.045f, g_turbo_spool = 0.0f, g_drift_amount = 0.0f;
 static float g_phase = 0.0f, g_smooth_freq = 44.0f, g_smooth_amp = 0.045f, g_lp_noise = 0.0f;
 static unsigned int g_rng = 123456789u;
-
 static unsigned int fast_rand(void) { g_rng = g_rng * 1664525u + 1013904223u; return g_rng; }
 static void trigger_toast(const char *msg) { snprintf(combo_toast_text, sizeof(combo_toast_text), "%s", msg); combo_toast_timer = 1.4f; }
 
@@ -92,6 +94,7 @@ static void audio_callback(void *buf, unsigned int reqn, void *pdata) {
     }
 }
 
+/* FONT 5x7 */
 static unsigned char glyph_5x7(char c, int row) {
     if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
     switch (c) {
@@ -212,7 +215,6 @@ static void draw_cylinder_z(float cx, float cy, float cz, float radius, float wi
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, tris * 3, 0, v);
 }
 
-/* خريطة المدينة 3D */
 static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
     if (CITY_MAP_VERT_COUNT <= 0) return;
     Vertex3D *v = (Vertex3D *)sceGuGetMemory(CITY_MAP_VERT_COUNT * sizeof(Vertex3D));
@@ -398,7 +400,6 @@ static unsigned int get_sky_color(int in_tunnel) {
     return 0xFF231812;
 }
 
-/* ==================== WORLD RENDER ==================== */
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 620.0f) > 550.0f);
     int night = (road_theme == 2) || in_tunnel;
@@ -444,10 +445,8 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
     unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
 
-    /* ✅ خريطة المدينة 3D */
     draw_city_map(0.0f, 0.0f, 0.0f, 1.0f);
 
-    /* أرضية بسيطة خلف الخريطة (اختياري) */
     {
         float gx = cam_x, gz = cam_z;
         float S = 500.0f;
@@ -461,9 +460,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
     }
 
-    if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        /* لا شيء إضافي */
-    } else {
+    if (!(mode_bg == 0 && mode == MODE_OPEN_ROAM)) {
         float base_z = floorf(ref_z / 24.0f) * 24.0f;
         for (int seg = -12; seg < 16; seg++) {
             float sz = base_z + seg * 24.0f;
@@ -489,6 +486,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     }
     sceGuDisable(GU_FOG);
 }
+
 static void draw_icon_button(float x, float y, const char *label, int active) {
     draw_rect_2d(x, y, 54, 20, active ? 0xFF00AAFF : 0x883A404A);
     draw_rect_2d(x+1, y+1, 52, 18, active ? 0xFF00EEFF : 0x882A303A);
@@ -638,7 +636,8 @@ int main(void) {
     while (1) {
         unsigned int now_tick = sceKernelGetSystemTimeLow();
         float dt = (float)(now_tick - last_tick) / 1000000.0f; last_tick = now_tick;
-        if (dt > 0.05f) dt = 0.05f; if (dt <= 0.0001f) dt = 0.016f;
+        if (dt > 0.05f) dt = 0.05f;
+        if (dt <= 0.0001f) dt = 0.016f;
         if (combo_toast_timer > 0) combo_toast_timer -= dt;
         sceCtrlReadBufferPositive(&pad, 1);
         unsigned int pressed = pad.Buttons & ~prev.Buttons;
