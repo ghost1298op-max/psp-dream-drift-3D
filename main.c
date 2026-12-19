@@ -1,6 +1,6 @@
 /* ============================================================
-   Dream Drift 3D - النسخة المصححة
-   indices + dlist 2MB + ظل صحيح + فيزياء محسّنة
+   Dream Drift 3D - النسخة النهائية الكاملة
+   indices + dlist 2MB + ألوان أصلية + أرضية خريطة + تصادم مباني/سياج
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -22,7 +22,12 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 #define SCR_HEIGHT 272
 #define PI 3.14159265f
 #define DLIST_WORDS 524288u /* 524288 * 4 bytes = 2 MB */
-#define CITY_MAP_SCALE 1.0f /* عدّله إذا كانت إحداثيات city_map.h صغيرة جداً */
+#define CITY_MAP_SCALE 1.0f /* عدّله إذا كان مقياس الخريطة صغيراً أو كبيراً */
+
+/* شبكة تصادم للمدينة (تغطي 320x320 وحدة حول الأصل بدقة 2.0 وحدة/خلية) */
+#define CITY_GRID_DIM 160
+#define CITY_GRID_CELL 2.0f
+#define CITY_GRID_HALF (CITY_GRID_DIM * CITY_GRID_CELL * 0.5f)
 
 typedef enum { STATE_TITLE=0, STATE_MENU, STATE_GARAGE, STATE_SETTINGS, STATE_PLAYING, STATE_PAUSED, STATE_GAMEOVER } GameState;
 typedef enum { MODE_TRAFFIC=0, MODE_RACE, MODE_OPEN_ROAM } GameMode;
@@ -80,12 +85,141 @@ static int cam_mode = 0, drift_lock = 0, lights_on = 1, tcs_on = 1;
 static float menu_cam_t = 0.0f, garage_yaw = 0.75f, combo_toast_timer = 0.0f, title_timer = 0.0f;
 static char combo_toast_text[32] = "";
 
+/* بيانات تصادم وأرضية الخريطة المستخرجة من city_map.h */
+static unsigned char city_solid_grid[CITY_GRID_DIM * CITY_GRID_DIM];
+static int city_collision_ready = 0;
+static float city_min_x = -140.0f, city_max_x = 140.0f;
+static float city_min_z = -140.0f, city_max_z = 140.0f;
+static float city_ground_y = 0.0f;
+
 static volatile float g_engine_freq = 44.0f, g_engine_amp = 0.045f, g_turbo_spool = 0.0f, g_drift_amount = 0.0f;
 static float g_phase = 0.0f, g_smooth_freq = 44.0f, g_smooth_amp = 0.045f, g_lp_noise = 0.0f;
 static unsigned int g_rng = 123456789u;
 
 static unsigned int fast_rand(void) { g_rng = g_rng * 1664525u + 1013904223u; return g_rng; }
 static void trigger_toast(const char *msg) { snprintf(combo_toast_text, sizeof(combo_toast_text), "%s", msg); combo_toast_timer = 1.4f; }
+
+static void mark_city_cell_solid(float x, float z) {
+    int gx = (int)floorf((x + CITY_GRID_HALF) / CITY_GRID_CELL);
+    int gz = (int)floorf((z + CITY_GRID_HALF) / CITY_GRID_CELL);
+    if (gx < 0 || gx >= CITY_GRID_DIM || gz < 0 || gz >= CITY_GRID_DIM) return;
+    city_solid_grid[gz * CITY_GRID_DIM + gx] = 1;
+}
+
+static void init_city_collision_bounds(void) {
+    if (city_collision_ready) return;
+    city_collision_ready = 1;
+    memset(city_solid_grid, 0, sizeof(city_solid_grid));
+
+    if (CITY_MAP_VERT_COUNT <= 0) return;
+
+    float min_x = 1e9f, max_x = -1e9f;
+    float min_y = 1e9f, max_y = -1e9f;
+    float min_z = 1e9f, max_z = -1e9f;
+
+    for (int i = 0; i < CITY_MAP_VERT_COUNT; i++) {
+        float x = city_map_verts[i].x * CITY_MAP_SCALE;
+        float y = city_map_verts[i].y * CITY_MAP_SCALE;
+        float z = city_map_verts[i].z * CITY_MAP_SCALE;
+        if (x < min_x) min_x = x; if (x > max_x) max_x = x;
+        if (y < min_y) min_y = y; if (y > max_y) max_y = y;
+        if (z < min_z) min_z = z; if (z > max_z) max_z = z;
+    }
+
+    city_min_x = min_x; city_max_x = max_x;
+    city_min_z = min_z; city_max_z = max_z;
+    city_ground_y = min_y;
+
+    /* بناء شبكة التصادم من المثلثات المرتفعة (مباني، جدران، سياج) */
+    float wall_threshold = min_y + 0.65f;
+    for (int i = 0; i + 2 < CITY_MAP_VERT_COUNT; i += 3) {
+        const Vertex3D *a = &city_map_verts[i];
+        const Vertex3D *b = &city_map_verts[i + 1];
+        const Vertex3D *c = &city_map_verts[i + 2];
+
+        float ay = a->y * CITY_MAP_SCALE;
+        float by = b->y * CITY_MAP_SCALE;
+        float cy = c->y * CITY_MAP_SCALE;
+        float tri_max_y = fmaxf(ay, fmaxf(by, cy));
+        float tri_min_y = fminf(ay, fminf(by, cy));
+
+        if (tri_max_y > wall_threshold && (tri_max_y - tri_min_y) > 0.45f) {
+            float ax = a->x * CITY_MAP_SCALE, az = a->z * CITY_MAP_SCALE;
+            float bx = b->x * CITY_MAP_SCALE, bz = b->z * CITY_MAP_SCALE;
+            float cx = c->x * CITY_MAP_SCALE, cz = c->z * CITY_MAP_SCALE;
+
+            float t_min_x = fminf(ax, fminf(bx, cx));
+            float t_max_x = fmaxf(ax, fmaxf(bx, cx));
+            float t_min_z = fminf(az, fminf(bz, cz));
+            float t_max_z = fmaxf(az, fmaxf(bz, cz));
+
+            for (float px = t_min_x; px <= t_max_x; px += CITY_GRID_CELL * 0.5f) {
+                for (float pz = t_min_z; pz <= t_max_z; pz += CITY_GRID_CELL * 0.5f) {
+                    mark_city_cell_solid(px, pz);
+                }
+            }
+            mark_city_cell_solid((ax + bx + cx) / 3.0f, (az + bz + cz) / 3.0f);
+        }
+    }
+}
+
+static int is_city_blocked_circle(float x, float z, float radius) {
+    float offsets[5][2] = {
+        {0.0f, 0.0f},
+        {radius, 0.0f},
+        {-radius, 0.0f},
+        {0.0f, radius},
+        {0.0f, -radius}
+    };
+    for (int k = 0; k < 5; k++) {
+        int gx = (int)floorf((x + offsets[k][0] + CITY_GRID_HALF) / CITY_GRID_CELL);
+        int gz = (int)floorf((z + offsets[k][1] + CITY_GRID_HALF) / CITY_GRID_CELL);
+        if (gx >= 0 && gx < CITY_GRID_DIM && gz >= 0 && gz < CITY_GRID_DIM) {
+            if (city_solid_grid[gz * CITY_GRID_DIM + gx]) return 1;
+        }
+    }
+    return 0;
+}
+
+static void resolve_city_collisions(float *next_x, float *next_z) {
+    init_city_collision_bounds();
+
+    float min_x = fmaxf(-140.0f, city_min_x + 2.5f);
+    float max_x = fminf( 140.0f, city_max_x - 2.5f);
+    float min_z = fmaxf(-140.0f, city_min_z + 2.5f);
+    float max_z = fminf( 140.0f, city_max_z - 2.5f);
+
+    if (min_x < max_x) {
+        if (*next_x < min_x) { *next_x = min_x; player.speed *= 0.70f; }
+        if (*next_x > max_x) { *next_x = max_x; player.speed *= 0.70f; }
+    }
+    if (min_z < max_z) {
+        if (*next_z < min_z) { *next_z = min_z; player.speed *= 0.70f; }
+        if (*next_z > max_z) { *next_z = max_z; player.speed *= 0.70f; }
+    }
+
+    const float car_radius = 1.45f;
+    if (is_city_blocked_circle(*next_x, *next_z, car_radius)) {
+        int resolved = 0;
+        if (!is_city_blocked_circle(player.x, *next_z, car_radius)) {
+            *next_x = player.x;
+            player.vx = 0.0f;
+            resolved = 1;
+        } else if (!is_city_blocked_circle(*next_x, player.z, car_radius)) {
+            *next_z = player.z;
+            player.vz = 0.0f;
+            resolved = 1;
+        }
+        if (!resolved) {
+            *next_x = player.x;
+            *next_z = player.z;
+            player.vx *= -0.25f;
+            player.vz *= -0.25f;
+        }
+        player.speed *= 0.45f;
+        g_drift_amount = 0.5f;
+    }
+}
 
 static void audio_callback(void *buf, unsigned int reqn, void *pdata) {
     (void)pdata; short *out = (short *)buf;
@@ -232,21 +366,26 @@ static void draw_ground_grid(float center_x, float center_z, float tile, int ran
     }
 }
 
-static void draw_ground_plane(float center_x, float center_z, float size, unsigned int color) {
+static void draw_ground_plane(float center_x, float center_z, float size, float y_level, unsigned int color) {
     float S = size * 0.5f;
     Vertex3D *v = (Vertex3D *)sceGuGetMemory(6 * sizeof(Vertex3D));
     if (!v) return;
-    v[0] = (Vertex3D){color, center_x - S, -0.1f, center_z - S};
-    v[1] = (Vertex3D){color, center_x + S, -0.1f, center_z - S};
-    v[2] = (Vertex3D){color, center_x + S, -0.1f, center_z + S};
-    v[3] = (Vertex3D){color, center_x + S, -0.1f, center_z + S};
-    v[4] = (Vertex3D){color, center_x - S, -0.1f, center_z + S};
-    v[5] = (Vertex3D){color, center_x - S, -0.1f, center_z - S};
+    v[0] = (Vertex3D){color, center_x - S, y_level, center_z - S};
+    v[1] = (Vertex3D){color, center_x + S, y_level, center_z - S};
+    v[2] = (Vertex3D){color, center_x + S, y_level, center_z + S};
+    v[3] = (Vertex3D){color, center_x + S, y_level, center_z + S};
+    v[4] = (Vertex3D){color, center_x - S, y_level, center_z + S};
+    v[5] = (Vertex3D){color, center_x - S, y_level, center_z - S};
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
 static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
     if (CITY_MAP_VERT_COUNT <= 0) return;
+    init_city_collision_bounds();
+
+    /* أرضية داعمة أسفل الخريطة حتى لا تظهر فراغات أو اختفاء */
+    draw_ground_plane(off_x, off_z, 1200.0f, city_ground_y - 0.08f, 0xFF23272E);
+
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 pos = {off_x, off_y, off_z};
@@ -270,7 +409,8 @@ static void draw_city_map(float off_x, float off_y, float off_z, float scale) {
     sceGumLoadIdentity();
 }
 
-static void draw_car_mesh(float x, float y, float z, float yaw, int style, unsigned int tint, int apply_tint) {
+/* ✅ ألوان السيارة الأصلية بالكامل بدون أي صبغ أو تعديل */
+static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
     const Vertex3D *verts = car_mesh_verts;
     const unsigned short *indices = car_mesh_indices;
     int vcount = CAR_MESH_VERT_COUNT;
@@ -295,7 +435,7 @@ static void draw_car_mesh(float x, float y, float z, float yaw, int style, unsig
     if (!v || !idx_buf) { sceGumLoadIdentity(); return; }
 
     for (int i = 0; i < vcount; i++) {
-        v[i].color = apply_tint ? tint : verts[i].color;
+        v[i].color = verts[i].color;
         v[i].x = verts[i].x * 0.3f;
         v[i].y = verts[i].y * 0.3f;
         v[i].z = verts[i].z * 0.3f;
@@ -313,11 +453,12 @@ static void draw_car_mesh(float x, float y, float z, float yaw, int style, unsig
 }
 
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
+    (void)body_col;
     int mesh_style = style % 5;
-    float y_adj = y + (is_player ? (ride_height * 0.14f) : 0.0f);
-    unsigned int tint = is_player ? paint_colors[paint_idx % 8] : body_col;
+    float base_y = (mode == MODE_OPEN_ROAM) ? city_ground_y : 0.0f;
+    float y_adj = y + base_y + (is_player ? (ride_height * 0.14f) : 0.0f);
 
-    draw_car_mesh(x, y_adj, z, yaw, mesh_style, tint, is_player ? 1 : 0);
+    draw_car_mesh(x, y_adj, z, yaw, mesh_style);
 
     /* أضواء فرامل خلفية بسيطة للاعب عند الكبح */
     if (is_player && brake_lights) {
@@ -378,6 +519,14 @@ static void reset_player(GameMode selected_mode) {
     int saved_coins = player.coins; mode = selected_mode;
     memset(&player, 0, sizeof(Car));
     player.x = -2.5f; player.coins = saved_coins; player.gear = 1; player.rpm = 1000.0f; player.boost_fuel = 100.0f;
+    if (mode == MODE_OPEN_ROAM) {
+        init_city_collision_bounds();
+        player.x = 0.0f; player.z = 0.0f;
+        if (is_city_blocked_circle(player.x, player.z, 1.45f)) {
+            player.x = (city_min_x + city_max_x) * 0.5f;
+            player.z = (city_min_z + city_max_z) * 0.5f;
+        }
+    }
     init_traffic();
 }
 
@@ -452,10 +601,7 @@ static void update_car(SceCtrlData *pad, float dt) {
     float next_x = player.x + player.vx * dt, next_z = player.z + player.vz * dt;
 
     if (mode == MODE_OPEN_ROAM) {
-        if (next_x < -140) next_x = -140;
-        if (next_x > 140) next_x = 140;
-        if (next_z < -140) next_z = -140;
-        if (next_z > 140) next_z = 140;
+        resolve_city_collisions(&next_x, &next_z);
     } else {
         if (next_x < -8.2f) { next_x = -8.2f; player.speed *= 0.90f; }
         if (next_x >  3.2f) { next_x =  3.2f; player.speed *= 0.90f; }
@@ -526,15 +672,16 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 2000.0f);
     sceGumMatrixMode(GU_VIEW); sceGumLoadIdentity();
 
+    float base_y = (!mode_bg && mode == MODE_OPEN_ROAM) ? city_ground_y : 0.0f;
     float sens_scale = 0.7f + cam_sens * 0.14f, cam_x, cam_y, cam_z, look_x, look_y, look_z;
     if (mode_bg == 1) { cam_x = 1.6f + sinf(menu_cam_t * 0.35f) * 0.6f; cam_y = 4.0f; cam_z = menu_cam_t * 10.0f - 8.5f; look_x = -2.5f; look_y = 1.1f; look_z = menu_cam_t * 10.0f + 5.0f; }
     else if (mode_bg == 2) { cam_x = cosf(garage_yaw) * 8.4f; cam_y = 3.8f; cam_z = sinf(garage_yaw) * 8.4f; look_x = 0; look_y = 1.0f; look_z = 0; }
-    else if (cam_mode == 2) { cam_x = player.x + sinf(player.heading) * 0.25f; cam_y = player.y + 1.65f; cam_z = player.z + cosf(player.heading) * 0.25f; look_x = cam_x + sinf(player.heading) * 18.0f; look_y = cam_y - 0.1f; look_z = cam_z + cosf(player.heading) * 18.0f; }
+    else if (cam_mode == 2) { cam_x = player.x + sinf(player.heading) * 0.25f; cam_y = base_y + player.y + 1.65f; cam_z = player.z + cosf(player.heading) * 0.25f; look_x = cam_x + sinf(player.heading) * 18.0f; look_y = cam_y - 0.1f; look_z = cam_z + cosf(player.heading) * 18.0f; }
     else {
         float dist = (cam_mode == 1) ? 11.4f : 8.2f, height = (cam_mode == 1) ? 5.0f : 3.6f;
         float cam_yaw = player.heading + player.slip_angle * 0.10f * sens_scale;
-        cam_x = player.x - sinf(cam_yaw) * dist; cam_y = player.y + height; cam_z = player.z - cosf(cam_yaw) * dist;
-        look_x = player.x + sinf(player.heading) * 14.0f; look_y = player.y + 1.0f; look_z = player.z + cosf(player.heading) * 14.0f;
+        cam_x = player.x - sinf(cam_yaw) * dist; cam_y = base_y + player.y + height; cam_z = player.z - cosf(cam_yaw) * dist;
+        look_x = player.x + sinf(player.heading) * 14.0f; look_y = base_y + player.y + 1.0f; look_z = player.z + cosf(player.heading) * 14.0f;
     }
 
     ScePspFVector3 eye = {cam_x, cam_y, cam_z}, center = {look_x, look_y, look_z}, up = {0, 1, 0};
@@ -552,7 +699,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     } else {
         unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
         draw_ground_grid(cam_x, cam_z, 32.0f, 8, ground_col);
-        draw_ground_plane(cam_x, cam_z, 2000.0f, ground_col);
+        draw_ground_plane(cam_x, cam_z, 2000.0f, -0.1f, ground_col);
 
         float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
         float base_z = floorf(ref_z / 24.0f) * 24.0f;
@@ -687,6 +834,7 @@ static void init_gu(void) {
 
 int main(void) {
     init_gu(); pspAudioInit(); pspAudioSetChannelCallback(0, audio_callback, NULL);
+    init_city_collision_bounds();
     player.coins = 500; player.x = -2.5f;
     SceCtrlData pad, prev; memset(&prev, 0, sizeof(prev));
     sceCtrlSetSamplingCycle(0); sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
