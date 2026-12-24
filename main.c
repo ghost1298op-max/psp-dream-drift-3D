@@ -1,6 +1,6 @@
 /* ============================================================
    Dream Drift 3D - النسخة النهائية
-   خريطة شبكية يدوية + 5 سيارات + أرضية مضمونة + فيزياء محسّنة
+   بدون indices (vcount) + خريطة شبكية + تصادم + أعداء
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -51,14 +51,12 @@ typedef struct { float x, z, speed; int lane, is_bot, active, style, dir; unsign
 typedef struct { unsigned int color; float x, y, z; } Vertex3D;
 typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 
-/* ✅ 5 سيارات (بدون city_map.h) */
 #include "car_mesh.h"
 #include "suv_mesh.h"
 #include "taxi_mesh.h"
 #include "sportscar_mesh.h"
 #include "policecar_mesh.h"
 
-/* ✅ خريطة شبكية 16×16 */
 #define MAP_SIZE 16
 #define TILE_SIZE 40.0f
 #define TILE_GRASS 0
@@ -67,26 +65,25 @@ typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 #define TILE_PARK 3
 
 static const unsigned char map_grid[MAP_SIZE][MAP_SIZE] = {
-    /* 0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 */
-    {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, /* 0 - شارع */
-    {1, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 1}, /* 1 */
-    {1, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 1}, /* 2 */
-    {1, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 1}, /* 3 */
-    {1, 2, 2, 2, 2, 0, 2, 0, 2, 0, 2, 0, 2, 2, 2, 1}, /* 4 */
-    {1, 0, 0, 0, 0, 0, 2, 0, 2, 0, 2, 0, 0, 0, 0, 1}, /* 5 */
-    {1, 0, 3, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 3, 1}, /* 6 */
-    {1, 0, 0, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 0, 1}, /* 7 */
-    {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, /* 8 - شارع */
-    {1, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 1}, /* 9 */
-    {1, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 1}, /* 10 */
-    {1, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 1}, /* 11 */
-    {1, 2, 2, 2, 2, 0, 2, 0, 2, 0, 2, 0, 2, 2, 2, 1}, /* 12 */
-    {1, 0, 0, 0, 0, 0, 2, 0, 2, 0, 2, 0, 0, 0, 0, 1}, /* 13 */
-    {1, 0, 3, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 3, 1}, /* 14 */
-    {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}  /* 15 - شارع */
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+    {1,0,0,0,2,0,0,0,2,0,0,0,2,0,0,1},
+    {1,0,3,0,2,0,3,0,2,0,3,0,2,0,3,1},
+    {1,0,0,0,2,0,0,0,2,0,0,0,2,0,0,1},
+    {1,2,2,2,2,0,2,0,2,0,2,0,2,2,2,1},
+    {1,0,0,0,0,0,2,0,2,0,2,0,0,0,0,1},
+    {1,0,3,0,2,0,2,0,2,0,2,0,2,0,3,1},
+    {1,0,0,0,2,0,2,0,2,0,2,0,2,0,0,1},
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+    {1,0,0,0,2,0,0,0,2,0,0,0,2,0,0,1},
+    {1,0,3,0,2,0,3,0,2,0,3,0,2,0,3,1},
+    {1,0,0,0,2,0,0,0,2,0,0,0,2,0,0,1},
+    {1,2,2,2,2,0,2,0,2,0,2,0,2,2,2,1},
+    {1,0,0,0,0,0,2,0,2,0,2,0,0,0,0,1},
+    {1,0,3,0,2,0,2,0,2,0,2,0,2,0,3,1},
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
 };
 
-static unsigned int __attribute__((aligned(16))) dlist[4194304]; /* 4MB */
+static unsigned int __attribute__((aligned(16))) dlist[4194304];
 static void *fbp0 = (void *)0x00000000, *fbp1 = (void *)0x00088000, *zbp = (void *)0x00110000;
 
 static GameState state = STATE_TITLE; static GameMode mode = MODE_TRAFFIC;
@@ -268,7 +265,7 @@ static void draw_ground_plane(float center_x, float center_z, float size, unsign
 static void draw_city_map(float px, float pz) {
     int center_i = (int)(px / TILE_SIZE);
     int center_j = (int)(pz / TILE_SIZE);
-    int range = 4;  /* 9×9 مربعات حول اللاعب */
+    int range = 4;
 
     for (int di = -range; di <= range; di++) {
         for (int dj = -range; dj <= range; dj++) {
@@ -283,16 +280,13 @@ static void draw_city_map(float px, float pz) {
             if (tile == TILE_GRASS) {
                 draw_box_3d(cx, 0.0f, cz, TILE_SIZE, 0.1f, TILE_SIZE, 0xFF2E6434);
             } else if (tile == TILE_ROAD) {
-                /* طريق: رمادي + خطوط بيضاء */
                 draw_box_3d(cx, 0.0f, cz, TILE_SIZE, 0.1f, TILE_SIZE, 0xFF2B2E33);
                 draw_box_3d(cx, 0.08f, cz, 0.3f, 0.02f, TILE_SIZE * 0.8f, 0xFFF4F4F4);
             } else if (tile == TILE_BUILDING) {
-                /* مبنى: ارتفاع عشوائي ثابت (2-5 متر) */
                 float h = 2.0f + ((i * 7 + j * 3) % 4) * 0.75f;
                 draw_box_3d(cx, h * 0.5f, cz, TILE_SIZE * 0.7f, h, TILE_SIZE * 0.7f, 0xFF4F5D6B);
                 draw_box_3d(cx, h + 0.05f, cz, TILE_SIZE * 0.6f, 0.1f, TILE_SIZE * 0.6f, 0xFF5D4E40);
             } else if (tile == TILE_PARK) {
-                /* حديقة: عشب + شجرة */
                 draw_box_3d(cx, 0.0f, cz, TILE_SIZE, 0.1f, TILE_SIZE, 0xFF3A7A3E);
                 draw_box_3d(cx, 1.0f, cz, 0.5f, 2.0f, 0.5f, 0xFF5D3A1E);
                 draw_box_3d(cx, 2.5f, cz, 3.0f, 2.5f, 3.0f, 0xFF2E8C3A);
@@ -301,19 +295,17 @@ static void draw_city_map(float px, float pz) {
     }
 }
 
-/* ✅ رسم سيارة مع indices */
+/* ✅ رسم سيارة بدون indices (vcount) — يعمل مع dlist 4MB */
 static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
     const Vertex3D *verts = car_mesh_verts;
-    const unsigned short *indices = car_mesh_indices;
     int vcount = CAR_MESH_VERT_COUNT;
-    int icount = CAR_MESH_TRI_COUNT * 3;
 
-    if (style == 1) { verts = suv_mesh_verts; indices = suv_mesh_indices; vcount = SUV_MESH_VERT_COUNT; icount = SUV_MESH_TRI_COUNT * 3; }
-    else if (style == 2) { verts = taxi_mesh_verts; indices = taxi_mesh_indices; vcount = TAXI_MESH_VERT_COUNT; icount = TAXI_MESH_TRI_COUNT * 3; }
-    else if (style == 3) { verts = sportscar_mesh_verts; indices = sportscar_mesh_indices; vcount = SPORTSCAR_MESH_VERT_COUNT; icount = SPORTSCAR_MESH_TRI_COUNT * 3; }
-    else if (style == 4) { verts = policecar_mesh_verts; indices = policecar_mesh_indices; vcount = POLICECAR_MESH_VERT_COUNT; icount = POLICECAR_MESH_TRI_COUNT * 3; }
+    if (style == 1) { verts = suv_mesh_verts; vcount = SUV_MESH_VERT_COUNT; }
+    else if (style == 2) { verts = taxi_mesh_verts; vcount = TAXI_MESH_VERT_COUNT; }
+    else if (style == 3) { verts = sportscar_mesh_verts; vcount = SPORTSCAR_MESH_VERT_COUNT; }
+    else if (style == 4) { verts = policecar_mesh_verts; vcount = POLICECAR_MESH_VERT_COUNT; }
 
-    if (icount <= 0) return;
+    if (vcount <= 0) return;
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
@@ -329,13 +321,7 @@ static void draw_car_mesh(float x, float y, float z, float yaw, int style) {
         v[i].y = verts[i].y * 0.3f;
         v[i].z = verts[i].z * 0.3f;
     }
-
-    unsigned short *idx_buf = (unsigned short *)sceGuGetMemory(icount * sizeof(unsigned short));
-    for (int i = 0; i < icount; i++) idx_buf[i] = indices[i];
-
-    sceGuDrawArray(GU_TRIANGLES,
-                   GU_COLOR_8888 | GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
-                   icount, idx_buf, v);
+    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, vcount, 0, v);
 
     sceGumLoadIdentity();
 }
@@ -359,8 +345,8 @@ static void init_traffic(void) {
         if (mode == MODE_RACE && i < 4) {
             traffic[i].is_bot = 1; traffic[i].active = 1; traffic[i].dir = 1;
             traffic[i].lane = i % 3; traffic[i].x = fwd_lanes[i % 3];
-            traffic[i].z = player.z + 20.0f + i * 15.0f;
-            traffic[i].speed = 20.0f + i * 2.0f;
+            traffic[i].z = player.z + 15.0f + i * 10.0f;
+            traffic[i].speed = 18.0f + i * 1.5f;
             traffic[i].color = palette[i % 5];
             traffic[i].style = (i % 5);
         } else if (mode == MODE_OPEN_ROAM) {
@@ -457,11 +443,20 @@ static void update_car(SceCtrlData *pad, float dt) {
     float next_x = player.x + player.vx * dt, next_z = player.z + player.vz * dt;
 
     if (mode == MODE_OPEN_ROAM) {
-        /* حدود الخريطة الشبكية */
         if (next_x < 0) next_x = 0;
         if (next_x > MAP_SIZE * TILE_SIZE) next_x = MAP_SIZE * TILE_SIZE;
         if (next_z < 0) next_z = 0;
         if (next_z > MAP_SIZE * TILE_SIZE) next_z = MAP_SIZE * TILE_SIZE;
+        /* تصادم مع المباني */
+        int ti = (int)(next_x / TILE_SIZE);
+        int tj = (int)(next_z / TILE_SIZE);
+        if (ti >= 0 && ti < MAP_SIZE && tj >= 0 && tj < MAP_SIZE) {
+            if (map_grid[tj][ti] == TILE_BUILDING) {
+                player.speed *= 0.3f;
+                next_x = player.x;
+                next_z = player.z;
+            }
+        }
     } else {
         if (next_x < -8.2f) { next_x = -8.2f; player.speed *= 0.90f; }
         if (next_x >  3.2f) { next_x =  3.2f; player.speed *= 0.90f; }
@@ -554,14 +549,10 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     }
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        /* ✅ الخريطة الشبكية (9×9 حول اللاعب) */
         draw_city_map(player.x, player.z);
-        /* أرضية أمان */
-        draw_ground_plane(player.x, player.z, 500.0f, 0xFF2E6434);
     } else {
         unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
         draw_ground_grid(cam_x, cam_z, 32.0f, 8, ground_col);
-        draw_ground_plane(cam_x, cam_z, 2000.0f, ground_col);
 
         float ref_z = (mode_bg == 1) ? (menu_cam_t * 10.0f) : player.z;
         float base_z = floorf(ref_z / 24.0f) * 24.0f;
