@@ -1,6 +1,6 @@
 /* ============================================================
    Dream Drift 3D - النسخة النهائية
-   سيارات صناديق + طريق ثابت + أرضية حول اللاعب + تصادم
+   road_mesh.h (ثابت) + سيارات صناديق + أرضية + Looping
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -50,6 +50,9 @@ typedef struct {
 typedef struct { float x, z, speed; int lane, is_bot, active, style, dir; unsigned int color; } TrafficCar;
 typedef struct { unsigned int color; float x, y, z; } Vertex3D;
 typedef struct { unsigned int color; float x, y, z; } Vertex2D;
+
+/* ✅ تضمين road_mesh.h (بعد Vertex3D) */
+#include "road_mesh.h"
 
 static unsigned int __attribute__((aligned(16))) dlist[2097152]; /* 2MB */
 static void *fbp0 = (void *)0x00000000, *fbp1 = (void *)0x00088000, *zbp = (void *)0x00110000;
@@ -216,7 +219,7 @@ static void draw_cylinder_z(float cx, float cy, float cz, float radius, float wi
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, tris * 3, 0, v);
 }
 
-/* ✅ سيارة صناديق (تعمل 100%) */
+/* ✅ سيارة صناديق */
 static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_col, int brake_lights, int is_player, int style) {
     float lift = is_player ? (ride_height * 0.08f) : 0.0f;
     float length_s = car_profiles[style % NUM_CARS].length_s, width_s = car_profiles[style % NUM_CARS].width_s;
@@ -224,26 +227,23 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     ScePspFVector3 pos = {x, y + 0.56f + lift, z}; ScePspFVector3 rot = {0.0f, yaw, 0.0f};
     sceGumTranslate(&pos); sceGumRotateXYZ(&rot);
 
-    /* ظل */
     draw_box_3d(0,-0.49f-lift,0,width_s+0.22f,0.02f,length_s+0.22f,0xFF0A0C10);
-    /* هيكل */
     draw_box_3d(0,0.10f,0,width_s,0.28f,length_s,body_col);
     draw_box_3d(0,0.24f,length_s*0.30f,width_s*0.94f,0.14f,length_s*0.38f,body_col);
     draw_box_3d(0,0.36f,0,width_s*0.80f,0.10f,length_s*0.42f,body_col);
     draw_box_3d(0,0.24f,-length_s*0.34f,width_s*0.92f,0.14f,length_s*0.26f,body_col);
-    /* نوافذ */
     draw_box_3d(0,0.32f,length_s*0.20f,width_s*0.78f,0.16f,0.05f,0xFF101820);
     draw_box_3d(0,0.32f,-length_s*0.24f,width_s*0.78f,0.16f,0.05f,0xFF101820);
     draw_box_3d(width_s*0.41f,0.32f,0,0.03f,0.16f,length_s*0.36f,0xFF101820);
     draw_box_3d(-width_s*0.41f,0.32f,0,0.03f,0.16f,length_s*0.36f,0xFF101820);
-    /* جناح */
+
     if (!is_player || spoiler_on) {
         float sp_h = (style >= 2) ? 0.68f : 0.58f;
         draw_box_3d(0,sp_h,-length_s*0.47f,width_s*1.02f,0.06f,0.26f,body_col);
         draw_box_3d(-width_s*0.36f,sp_h-0.14f,-length_s*0.47f,0.08f,0.24f,0.16f,0xFF14181E);
         draw_box_3d( width_s*0.36f,sp_h-0.14f,-length_s*0.47f,0.08f,0.24f,0.16f,0xFF14181E);
     }
-    /* عجلات */
+
     float wx = width_s * 0.52f, wz = length_s * 0.31f;
     draw_cylinder_z(-wx,-0.14f, wz,0.36f,0.26f,12,0xFF121418);
     draw_cylinder_z( wx,-0.14f, wz,0.36f,0.26f,12,0xFF121418);
@@ -253,7 +253,7 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
     draw_cylinder_z( wx,-0.14f, wz,0.18f,0.28f,8,0xFF808890);
     draw_cylinder_z(-wx,-0.14f,-wz,0.18f,0.28f,8,0xFF808890);
     draw_cylinder_z( wx,-0.14f,-wz,0.18f,0.28f,8,0xFF808890);
-    /* مصابيح */
+
     unsigned int tail_col = brake_lights ? 0xFF2222FF : 0xFF1111CC;
     draw_box_3d(-width_s*0.34f,0.20f,-length_s*0.51f,0.46f,0.12f,0.08f,tail_col);
     draw_box_3d( width_s*0.34f,0.20f,-length_s*0.51f,0.46f,0.12f,0.08f,tail_col);
@@ -455,6 +455,31 @@ static void draw_ground_plane(float center_x, float center_z, float size, unsign
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 6, 0, v);
 }
 
+/* ✅ رسم الطريق الثابت (من road_mesh.h) */
+static void draw_road_mesh(void) {
+    if (ROAD_MESH_VERT_COUNT <= 0) return;
+
+    sceGumMatrixMode(GU_MODEL);
+    sceGumLoadIdentity();
+
+    const int batch = 1500;
+    for (int start = 0; start < ROAD_MESH_VERT_COUNT; start += batch) {
+        int count = ROAD_MESH_VERT_COUNT - start;
+        if (count > batch) count = batch;
+        Vertex3D *v = (Vertex3D *)sceGuGetMemory(count * sizeof(Vertex3D));
+        for (int i = 0; i < count; i++) {
+            const Vertex3D *src = &road_mesh_verts[start + i];
+            v[i].color = src->color;
+            v[i].x = src->x;
+            v[i].y = src->y;
+            v[i].z = src->z;
+        }
+        sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                        count, 0, v);
+    }
+    sceGumLoadIdentity();
+}
+
 static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     int in_tunnel = (!mode_bg && mode != MODE_OPEN_ROAM) && (fmodf(fabsf(player.z), 620.0f) > 550.0f);
     int night = (road_theme == 2) || in_tunnel;
@@ -468,7 +493,7 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     sceGumMatrixMode(GU_PROJECTION); sceGumLoadIdentity();
     float fov = 60.0f + fminf(fabsf(player.speed) * 0.14f, 8.0f);
-    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 2000.0f);
+    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 3000.0f);
     sceGumMatrixMode(GU_VIEW); sceGumLoadIdentity();
 
     float sens_scale = 0.7f + cam_sens * 0.14f, cam_x, cam_y, cam_z, look_x, look_y, look_z;
@@ -495,27 +520,14 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-    /* أرضية المدينة */
-    draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
-    draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
-} else {
-    /* أرضية + طريق سريع */
-    draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
-    draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
-
-    /* الطريق السريع — ثابت (حول اللاعب) */
-    float base_z = floorf(player.z / 24.0f) * 24.0f;
-    for (int seg = -6; seg < 12; seg++) {
-        float sz = base_z + seg * 24.0f;
-        draw_box_3d(-2.5f,0.06f,sz,12.6f,0.12f,24, in_tunnel?0xFF202226:0xFF2B2E33);
-        draw_box_3d(-4.5f,0.14f,sz,0.16f,0.03f,8,0xFFF4F4F4);
-        draw_box_3d(-0.5f,0.14f,sz,0.16f,0.03f,8,0xFFF4F4F4);
-        draw_box_3d(6.1f,0.18f,sz,3.8f,0.36f,24, 0xFF367C3E);
-        draw_box_3d(14.5f,0.06f,sz,12.6f,0.12f,24, in_tunnel?0xFF202226:0xFF2B2E33);
-        draw_box_3d(12.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
-        draw_box_3d(16.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
+        draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
+        draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
+    } else {
+        /* ✅ الطريق الثابت (road_mesh.h) — لا يختفي */
+        draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
+        draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
+        draw_road_mesh();
     }
-}
 
     if (mode_bg == 0) {
         for (int i = 0; i < 16; i++) {
