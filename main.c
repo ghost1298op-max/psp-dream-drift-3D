@@ -495,27 +495,27 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        /* أرضية المدينة */
-        draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
-        draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
-    } 
-        /* أرضية + طريق سريع */
-        draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
-        draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
+    /* أرضية المدينة */
+    draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
+    draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
+} else {
+    /* أرضية + طريق سريع */
+    draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
+    draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
+
+    /* الطريق السريع — ثابت (حول اللاعب) */
+    float base_z = floorf(player.z / 24.0f) * 24.0f;
+    for (int seg = -6; seg < 12; seg++) {
+        float sz = base_z + seg * 24.0f;
+        draw_box_3d(-2.5f,0.06f,sz,12.6f,0.12f,24, in_tunnel?0xFF202226:0xFF2B2E33);
+        draw_box_3d(-4.5f,0.14f,sz,0.16f,0.03f,8,0xFFF4F4F4);
+        draw_box_3d(-0.5f,0.14f,sz,0.16f,0.03f,8,0xFFF4F4F4);
+        draw_box_3d(6.1f,0.18f,sz,3.8f,0.36f,24, 0xFF367C3E);
+        draw_box_3d(14.5f,0.06f,sz,12.6f,0.12f,24, in_tunnel?0xFF202226:0xFF2B2E33);
+        draw_box_3d(12.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
+        draw_box_3d(16.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
     }
-        /* الطريق السريع — ثابت (حول اللاعب) */
-        float base_z = floorf(player.z / 24.0f) * 24.0f;
-        for (int seg = -6; seg < 12; seg++) {
-            float sz = base_z + seg * 24.0f;
-            draw_box_3d(-2.5f,0.06f,sz,12.6f,0.12f,24, in_tunnel?0xFF202226:0xFF2B2E33);
-            draw_box_3d(-4.5f,0.14f,sz,0.16f,0.03f,8,0xFFF4F4F4);
-            draw_box_3d(-0.5f,0.14f,sz,0.16f,0.03f,8,0xFFF4F4F4);
-            draw_box_3d(6.1f,0.18f,sz,3.8f,0.36f,24, 0xFF367C3E);
-            draw_box_3d(14.5f,0.06f,sz,12.6f,0.12f,24, in_tunnel?0xFF202226:0xFF2B2E33);
-            draw_box_3d(12.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
-            draw_box_3d(16.5f,0.14f,sz,0.16f,0.03f,8,0xFFE8C85A);
-        }
-    }
+}
 
     if (mode_bg == 0) {
         for (int i = 0; i < 16; i++) {
