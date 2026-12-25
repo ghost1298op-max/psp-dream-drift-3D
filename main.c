@@ -498,13 +498,11 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
         /* أرضية المدينة */
         draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
         draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
-        /* المدينة */
-        draw_city_map(player.x, player.z);
-    } else {
+    } 
         /* أرضية + طريق سريع */
         draw_ground_grid(player.x, player.z, 32.0f, 8, ground_col);
         draw_ground_plane(player.x, player.z, 2000.0f, ground_col);
-
+    }
         /* الطريق السريع — ثابت (حول اللاعب) */
         float base_z = floorf(player.z / 24.0f) * 24.0f;
         for (int seg = -6; seg < 12; seg++) {
