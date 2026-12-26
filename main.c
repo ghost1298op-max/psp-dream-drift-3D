@@ -1,6 +1,6 @@
 /* ============================================================
    Dream Drift 3D - النسخة النهائية
-   road_mesh.h + أرضية لا تختفي + تصادم واقعي + حدود X
+   road_mesh.h (3360 مثلث) + أرضية 1500 + Looping 480
    ============================================================ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -51,6 +51,7 @@ typedef struct { float x, z, speed; int lane, is_bot, active, style, dir; unsign
 typedef struct { unsigned int color; float x, y, z; } Vertex3D;
 typedef struct { unsigned int color; float x, y, z; } Vertex2D;
 
+/* ✅ road_mesh.h الجديد (3360 مثلث — 440KB) */
 #include "road_mesh.h"
 
 static unsigned int __attribute__((aligned(16))) dlist[2097152];
@@ -62,7 +63,7 @@ static int car_owned[NUM_CARS] = {1,0,0,0,0,0};
 static int car_model = 0, paint_idx = 5, spoiler_on = 1, ride_height = 0;
 static int engine_lvl = 1, turbo_lvl = 1, brake_lvl = 1, tire_lvl = 1;
 static const unsigned int paint_colors[8] = {0xFF3A414E,0xFF2230E8,0xFFE89E1E,0xFF32BC68,0xFF00D6FF,0xFFF2F5F8,0xFFD62F2F,0xFF1A1A1A};
-static int audio_vol = 3, cam_sens = 3, traffic_density = 2, road_theme = 2, show_minimap = 1;
+static int audio_vol = 3, cam_sens = 3, traffic_density = 1, road_theme = 2, show_minimap = 1;
 static int smooth_font = 0;
 
 static Car player; static TrafficCar traffic[16];
@@ -265,7 +266,7 @@ static void draw_car_3d(float x, float y, float z, float yaw, unsigned int body_
 
 static void init_traffic(void) {
     float fwd_lanes[3] = {-5.4f, -2.5f, 0.4f}, ret_lanes[3] = {11.6f, 14.5f, 17.4f};
-    int count = (traffic_density == 1) ? 7 : (traffic_density == 3 ? 14 : 10);
+    int count = (traffic_density == 1) ? 4 : (traffic_density == 3 ? 9 : 6);
     unsigned int palette[5] = {0xFF3355FF,0xFF33DD66,0xFFEEAA22,0xFFFF55AA,0xFFDDDDDD};
     for (int i = 0; i < 16; i++) {
         if (mode == MODE_RACE && i < 4) {
@@ -374,16 +375,15 @@ static void update_car(SceCtrlData *pad, float dt) {
         if (next_z < 0) next_z = 0;
         if (next_z > 160 * 40) next_z = 160 * 40;
     } else {
-        /* ✅ حدود X — تمنع الدخول في الحواجز (يسار -9.5، يمين 21.5) */
         if (next_x < -8.5f) { next_x = -8.5f; player.speed *= 0.5f; player.vx = 0; }
         if (next_x >  20.5f) { next_x =  20.5f; player.speed *= 0.5f; player.vx = 0; }
         player.score += (int)(player.speed * 1.1f * dt);
         if (mode == MODE_RACE) {
-            player.progress = next_z / 950.0f;
+            player.progress = next_z / 480.0f;
             if (player.progress >= 1.0f) { player.progress = 1.0f; player.coins += 200; state = STATE_GAMEOVER; }
         }
-        /* ✅ Looping — عند z > 2000 → يعود إلى 24 */
-        if (player.z > 1980.0f) {
+        /* ✅ Looping — عند z > 480 → يعود إلى 24 */
+        if (player.z > 480.0f) {
             player.z = 24.0f;
             init_traffic();
         }
@@ -419,11 +419,9 @@ static void update_car(SceCtrlData *pad, float dt) {
             if (traffic[i].dir == 1) {
                 float dx = player.x - traffic[i].x, dz = player.z - traffic[i].z;
                 if (fabsf(dx) < 2.0f && fabsf(dz) < 4.0f) {
-                    /* ✅ تصادم واقعي: توقف + تراجع بسيط — بدون دفع */
                     player.speed *= 0.3f;
                     player.vx = 0;
                     player.vz = 0;
-                    /* تراجع قليل بعيداً عن السيارة */
                     if (dx > 0) player.x -= 0.15f;
                     else player.x += 0.15f;
                     g_drift_amount = 0.8f;
@@ -496,13 +494,13 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
 
     sceGuDisable(GU_TEXTURE_2D); sceGuDisable(GU_LIGHTING); sceGuDisable(GU_CULL_FACE);
     sceGuEnable(GU_DEPTH_TEST); sceGuDepthFunc(GU_LEQUAL); sceGuDepthMask(GU_FALSE);
-    sceGuEnable(GU_FOG); sceGuFog(300.0f, 1500.0f, sky_col);
+    sceGuEnable(GU_FOG); sceGuFog(150.0f, 800.0f, sky_col);
     sceGuClearColor(sky_col); sceGuClearDepth(0xFFFF);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 
     sceGumMatrixMode(GU_PROJECTION); sceGumLoadIdentity();
     float fov = 60.0f + fminf(fabsf(player.speed) * 0.14f, 8.0f);
-    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 5000.0f);
+    sceGumPerspective(fov, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 1500.0f);
     sceGumMatrixMode(GU_VIEW); sceGumLoadIdentity();
 
     float sens_scale = 0.7f + cam_sens * 0.14f, cam_x, cam_y, cam_z, look_x, look_y, look_z;
@@ -529,11 +527,11 @@ static void render_world_3d(SceCtrlData *pad, int mode_bg) {
     unsigned int ground_col = in_tunnel ? 0xFF1A1D22 : (night ? 0xFF1F3B24 : 0xFF2E6434);
 
     if (mode_bg == 0 && mode == MODE_OPEN_ROAM) {
-        draw_ground_grid(player.x, player.z, 48.0f, 10, ground_col);
-        draw_ground_plane(player.x, player.z, 5000.0f, ground_col);
+        draw_ground_grid(player.x, player.z, 48.0f, 8, ground_col);
+        draw_ground_plane(player.x, player.z, 1500.0f, ground_col);
     } else {
-        draw_ground_grid(player.x, player.z, 48.0f, 10, ground_col);
-        draw_ground_plane(player.x, player.z, 5000.0f, ground_col);
+        draw_ground_grid(player.x, player.z, 48.0f, 8, ground_col);
+        draw_ground_plane(player.x, player.z, 1500.0f, ground_col);
         draw_road_mesh();
     }
 
